@@ -3,10 +3,12 @@ on:
     branches:
       - master
       - develop
+      - 'sagebrush-*'
   pull_request:
     branches:
       - master
       - develop
+      - 'sagebrush-*'
 
 name: Tests
 
