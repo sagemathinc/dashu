@@ -13,8 +13,16 @@ fn bmi2_adx() -> bool {
 
 pub fn add_mul_word_variants() -> Vec<Variant<AddMulWord>> {
     vec![
-        Variant { name: "adx-u1", f: add_mul_word_adx_u1, available: bmi2_adx },
-        Variant { name: "adx-u4", f: add_mul_word_adx_u4, available: bmi2_adx },
+        Variant {
+            name: "adx-u1",
+            f: add_mul_word_adx_u1,
+            available: bmi2_adx,
+        },
+        Variant {
+            name: "adx-u4",
+            f: add_mul_word_adx_u4,
+            available: bmi2_adx,
+        },
     ]
 }
 

@@ -24,7 +24,7 @@ fn add_mul_dword_body(words: &mut [u64], rhs: &[u64], mult0: u64, mult1: u64) ->
     for (x, &y) in words.iter_mut().zip(rhs) {
         let t = (y as u128) * (mult0 as u128) + (*x as u128) + (lo as u128);
         *x = t as u64;
-        let u = (y as u128) * (mult1 as u128) + ((t >> 64) as u128) + (hi as u128);
+        let u = (y as u128) * (mult1 as u128) + (t >> 64) + (hi as u128);
         lo = u as u64;
         hi = (u >> 64) as u64;
     }
@@ -32,7 +32,12 @@ fn add_mul_dword_body(words: &mut [u64], rhs: &[u64], mult0: u64, mult1: u64) ->
 }
 
 /// The two-word kernel, portable build.
-pub fn add_mul_dword_same_len_in_place(words: &mut [u64], rhs: &[u64], mult0: u64, mult1: u64) -> (u64, u64) {
+pub fn add_mul_dword_same_len_in_place(
+    words: &mut [u64],
+    rhs: &[u64],
+    mult0: u64,
+    mult1: u64,
+) -> (u64, u64) {
     add_mul_dword_body(words, rhs, mult0, mult1)
 }
 
@@ -42,7 +47,12 @@ pub fn add_mul_dword_same_len_in_place(words: &mut [u64], rhs: &[u64], mult0: u6
 /// The CPU must have BMI2.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "bmi2")]
-pub unsafe fn add_mul_dword_same_len_in_place_bmi2(words: &mut [u64], rhs: &[u64], mult0: u64, mult1: u64) -> (u64, u64) {
+pub unsafe fn add_mul_dword_same_len_in_place_bmi2(
+    words: &mut [u64],
+    rhs: &[u64],
+    mult0: u64,
+    mult1: u64,
+) -> (u64, u64) {
     add_mul_dword_body(words, rhs, mult0, mult1)
 }
 

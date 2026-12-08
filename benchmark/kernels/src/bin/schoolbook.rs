@@ -48,17 +48,29 @@ fn median(mut v: Vec<f64>) -> f64 {
 }
 
 fn main() {
-    let sizes: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
-    let sizes = if sizes.is_empty() { vec![2, 4, 8, 16, 24, 32] } else { sizes };
-    let variants: Vec<_> = add_mul_word_variants().into_iter().filter(|v| (v.available)()).collect();
+    let sizes: Vec<usize> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    let sizes = if sizes.is_empty() {
+        vec![2, 4, 8, 16, 24, 32]
+    } else {
+        sizes
+    };
+    // (every variant passes the differential gate first, or nothing is timed)
+    let variants = dashu_kernels::check::gated_or_exit(add_mul_word_variants());
     print!("| words | two-word ns |");
     for v in &variants {
         print!(" rows {} ns | ratio |", v.name);
     }
     println!();
     for &n in &sizes {
-        let a: Vec<u64> = (0..n as u64).map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1).collect();
-        let b: Vec<u64> = (0..n as u64).map(|i| !i.wrapping_mul(0xbf58_476d_1ce4_e5b9)).collect();
+        let a: Vec<u64> = (0..n as u64)
+            .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+            .collect();
+        let b: Vec<u64> = (0..n as u64)
+            .map(|i| !i.wrapping_mul(0xbf58_476d_1ce4_e5b9))
+            .collect();
         let mut want = vec![0u64; 2 * n];
         by_dword(&mut want, &a, &b);
         let reps = (4_000_000 / (n * n + 8)).max(200);

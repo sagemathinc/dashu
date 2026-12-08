@@ -10,9 +10,21 @@ fn always() -> bool {
 
 pub fn add_mul_word_variants() -> Vec<Variant<AddMulWord>> {
     vec![
-        Variant { name: "a64-u1", f: add_mul_word_a64_u1, available: always },
-        Variant { name: "a64-u2", f: add_mul_word_a64_u2, available: always },
-        Variant { name: "a64-u4", f: add_mul_word_a64_u4, available: always },
+        Variant {
+            name: "a64-u1",
+            f: add_mul_word_a64_u1,
+            available: always,
+        },
+        Variant {
+            name: "a64-u2",
+            f: add_mul_word_a64_u2,
+            available: always,
+        },
+        Variant {
+            name: "a64-u4",
+            f: add_mul_word_a64_u4,
+            available: always,
+        },
     ]
 }
 
@@ -89,7 +101,10 @@ macro_rules! unrolled {
 }
 
 // (two words per step: both products first, then the two carry folds)
-unrolled!(add_mul_word_a64_u2, 2, "ldp {b0}, {b1}, [{b}], #16
+unrolled!(
+    add_mul_word_a64_u2,
+    2,
+    "ldp {b0}, {b1}, [{b}], #16
     ldp {w0}, {w1}, [{w}]
     mul {lo0}, {b0}, {m}
     umulh {hi0}, {b0}, {m}
@@ -103,9 +118,13 @@ unrolled!(add_mul_word_a64_u2, 2, "ldp {b0}, {b1}, [{b}], #16
     adc {hi1}, {hi1}, xzr
     adds {lo1}, {lo1}, {w1}
     adc {c}, {hi1}, xzr
-    stp {lo0}, {lo1}, [{w}], #16");
+    stp {lo0}, {lo1}, [{w}], #16"
+);
 
-unrolled!(add_mul_word_a64_u4, 4, "ldp {b0}, {b1}, [{b}], #16
+unrolled!(
+    add_mul_word_a64_u4,
+    4,
+    "ldp {b0}, {b1}, [{b}], #16
     ldp {w0}, {w1}, [{w}]
     mul {lo0}, {b0}, {m}
     umulh {hi0}, {b0}, {m}
@@ -134,4 +153,5 @@ unrolled!(add_mul_word_a64_u4, 4, "ldp {b0}, {b1}, [{b}], #16
     adc {hi1}, {hi1}, xzr
     adds {lo1}, {lo1}, {w1}
     adc {c}, {hi1}, xzr
-    stp {lo0}, {lo1}, [{w}], #16");
+    stp {lo0}, {lo1}, [{w}], #16"
+);

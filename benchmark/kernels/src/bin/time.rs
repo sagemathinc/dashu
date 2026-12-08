@@ -8,12 +8,18 @@ use std::hint::black_box;
 use std::time::Instant;
 
 fn time_one(f: dashu_kernels::AddMulWord, n: usize, reps: usize) -> f64 {
-    let mut w: Vec<u64> = (0..n as u64).map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15)).collect();
-    let b: Vec<u64> = (0..n as u64).map(|i| i.wrapping_mul(0xbf58_476d_1ce4_e5b9) | 1).collect();
+    let mut w: Vec<u64> = (0..n as u64)
+        .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+        .collect();
+    let b: Vec<u64> = (0..n as u64)
+        .map(|i| i.wrapping_mul(0xbf58_476d_1ce4_e5b9) | 1)
+        .collect();
     let t = Instant::now();
     let mut acc = 0u64;
     for _ in 0..reps {
-        acc = acc.wrapping_add(unsafe { f(black_box(&mut w), black_box(0xdead_beef_1234_5679), black_box(&b)) });
+        acc = acc.wrapping_add(unsafe {
+            f(black_box(&mut w), black_box(0xdead_beef_1234_5679), black_box(&b))
+        });
     }
     black_box(acc);
     t.elapsed().as_nanos() as f64 / reps as f64
@@ -25,14 +31,26 @@ fn median(mut v: Vec<f64>) -> f64 {
 }
 
 fn main() {
-    let sizes: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
-    let sizes = if sizes.is_empty() { vec![1, 2, 4, 8, 16, 32, 64, 128, 300] } else { sizes };
+    let sizes: Vec<usize> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    let sizes = if sizes.is_empty() {
+        vec![1, 2, 4, 8, 16, 32, 64, 128, 300]
+    } else {
+        sizes
+    };
+    // (every variant passes the differential gate first, or nothing is timed)
+    let variants = dashu_kernels::check::gated_or_exit(add_mul_word_variants());
     let cpu = std::fs::read_to_string("/proc/cpuinfo")
         .ok()
-        .and_then(|s| s.lines().find(|l| l.starts_with("model name")).map(|l| l.split(':').nth(1).unwrap_or("").trim().to_string()))
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("model name"))
+                .map(|l| l.split(':').nth(1).unwrap_or("").trim().to_string())
+        })
         .unwrap_or_default();
     println!("cpu: {cpu}");
-    let variants: Vec<_> = add_mul_word_variants().into_iter().filter(|v| (v.available)()).collect();
     let reference = variants[0].f;
     print!("| words | reference ns |");
     for v in &variants[1..] {

@@ -1,12 +1,13 @@
-//! Variants of dashu-int's word kernels, each with the signature of the
-//! portable reference it replaces, checked against that reference by the
-//! differential gate (`tests/gate.rs`) before the timing driver (`src/bin/time.rs`)
-//! measures it. A variant enters dashu-int only after the gate, a carry sweep,
-//! a mutant check and review.
+//! Variants of dashu-int's word kernels, each with the signature of the portable reference
+//! it replaces, checked against that reference by the differential gate (`check`, run by
+//! `tests/gate.rs` and by each timing driver before it times anything, so a failing variant
+//! is never timed). A variant enters dashu-int only after the gate, a carry sweep, a mutant
+//! check and review.
 
-pub mod reference;
 #[cfg(target_arch = "aarch64")]
 pub mod aarch64;
+pub mod check;
+pub mod reference;
 #[cfg(target_arch = "x86_64")]
 pub mod x86_64;
 #[cfg(target_arch = "x86_64")]

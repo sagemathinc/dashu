@@ -7,7 +7,6 @@ fn bmi2_adx() -> bool {
     std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("adx")
 }
 
-
 /// 2 words per iteration; the n mod 2 leading words by u1.
 ///
 /// # Safety
@@ -53,7 +52,6 @@ pub unsafe fn add_mul_word_adx_u2_u1(words: &mut [u64], mult: u64, rhs: &[u64]) 
     carry
 }
 
-
 /// 2 words per iteration; the n mod 2 leading words by ref.
 ///
 /// # Safety
@@ -62,7 +60,8 @@ pub unsafe fn add_mul_word_adx_u2_ref(words: &mut [u64], mult: u64, rhs: &[u64])
     assert_eq!(words.len(), rhs.len());
     let n = words.len();
     let r = n % 2;
-    let mut carry = crate::reference::add_mul_word_same_len_in_place(&mut words[..r], mult, &rhs[..r]);
+    let mut carry =
+        crate::reference::add_mul_word_same_len_in_place(&mut words[..r], mult, &rhs[..r]);
     let m = n - r;
     if m == 0 {
         return carry;
@@ -98,7 +97,6 @@ pub unsafe fn add_mul_word_adx_u2_ref(words: &mut [u64], mult: u64, rhs: &[u64])
     );
     carry
 }
-
 
 /// 4 words per iteration; the n mod 4 leading words by u1.
 ///
@@ -153,7 +151,6 @@ pub unsafe fn add_mul_word_adx_u4_u1(words: &mut [u64], mult: u64, rhs: &[u64]) 
     carry
 }
 
-
 /// 4 words per iteration; the n mod 4 leading words by ref.
 ///
 /// # Safety
@@ -162,7 +159,8 @@ pub unsafe fn add_mul_word_adx_u4_ref(words: &mut [u64], mult: u64, rhs: &[u64])
     assert_eq!(words.len(), rhs.len());
     let n = words.len();
     let r = n % 4;
-    let mut carry = crate::reference::add_mul_word_same_len_in_place(&mut words[..r], mult, &rhs[..r]);
+    let mut carry =
+        crate::reference::add_mul_word_same_len_in_place(&mut words[..r], mult, &rhs[..r]);
     let m = n - r;
     if m == 0 {
         return carry;
@@ -206,7 +204,6 @@ pub unsafe fn add_mul_word_adx_u4_ref(words: &mut [u64], mult: u64, rhs: &[u64])
     );
     carry
 }
-
 
 /// 8 words per iteration; the n mod 8 leading words by u1.
 ///
@@ -277,7 +274,6 @@ pub unsafe fn add_mul_word_adx_u8_u1(words: &mut [u64], mult: u64, rhs: &[u64]) 
     carry
 }
 
-
 /// 8 words per iteration; the n mod 8 leading words by ref.
 ///
 /// # Safety
@@ -286,7 +282,8 @@ pub unsafe fn add_mul_word_adx_u8_ref(words: &mut [u64], mult: u64, rhs: &[u64])
     assert_eq!(words.len(), rhs.len());
     let n = words.len();
     let r = n % 8;
-    let mut carry = crate::reference::add_mul_word_same_len_in_place(&mut words[..r], mult, &rhs[..r]);
+    let mut carry =
+        crate::reference::add_mul_word_same_len_in_place(&mut words[..r], mult, &rhs[..r]);
     let m = n - r;
     if m == 0 {
         return carry;
@@ -346,7 +343,6 @@ pub unsafe fn add_mul_word_adx_u8_ref(words: &mut [u64], mult: u64, rhs: &[u64])
     );
     carry
 }
-
 
 /// 16 words per iteration; the n mod 16 leading words by u1.
 ///
@@ -449,7 +445,6 @@ pub unsafe fn add_mul_word_adx_u16_u1(words: &mut [u64], mult: u64, rhs: &[u64])
     carry
 }
 
-
 /// 16 words per iteration; the n mod 16 leading words by ref.
 ///
 /// # Safety
@@ -458,7 +453,8 @@ pub unsafe fn add_mul_word_adx_u16_ref(words: &mut [u64], mult: u64, rhs: &[u64]
     assert_eq!(words.len(), rhs.len());
     let n = words.len();
     let r = n % 16;
-    let mut carry = crate::reference::add_mul_word_same_len_in_place(&mut words[..r], mult, &rhs[..r]);
+    let mut carry =
+        crate::reference::add_mul_word_same_len_in_place(&mut words[..r], mult, &rhs[..r]);
     let m = n - r;
     if m == 0 {
         return carry;
@@ -553,13 +549,45 @@ pub unsafe fn add_mul_word_adx_u16_ref(words: &mut [u64], mult: u64, rhs: &[u64]
 
 pub fn add_mul_word_variants() -> Vec<Variant<AddMulWord>> {
     vec![
-        Variant { name: "adx-u2-u1", f: add_mul_word_adx_u2_u1, available: bmi2_adx },
-        Variant { name: "adx-u2-ref", f: add_mul_word_adx_u2_ref, available: bmi2_adx },
-        Variant { name: "adx-u4-u1", f: add_mul_word_adx_u4_u1, available: bmi2_adx },
-        Variant { name: "adx-u4-ref", f: add_mul_word_adx_u4_ref, available: bmi2_adx },
-        Variant { name: "adx-u8-u1", f: add_mul_word_adx_u8_u1, available: bmi2_adx },
-        Variant { name: "adx-u8-ref", f: add_mul_word_adx_u8_ref, available: bmi2_adx },
-        Variant { name: "adx-u16-u1", f: add_mul_word_adx_u16_u1, available: bmi2_adx },
-        Variant { name: "adx-u16-ref", f: add_mul_word_adx_u16_ref, available: bmi2_adx },
+        Variant {
+            name: "adx-u2-u1",
+            f: add_mul_word_adx_u2_u1,
+            available: bmi2_adx,
+        },
+        Variant {
+            name: "adx-u2-ref",
+            f: add_mul_word_adx_u2_ref,
+            available: bmi2_adx,
+        },
+        Variant {
+            name: "adx-u4-u1",
+            f: add_mul_word_adx_u4_u1,
+            available: bmi2_adx,
+        },
+        Variant {
+            name: "adx-u4-ref",
+            f: add_mul_word_adx_u4_ref,
+            available: bmi2_adx,
+        },
+        Variant {
+            name: "adx-u8-u1",
+            f: add_mul_word_adx_u8_u1,
+            available: bmi2_adx,
+        },
+        Variant {
+            name: "adx-u8-ref",
+            f: add_mul_word_adx_u8_ref,
+            available: bmi2_adx,
+        },
+        Variant {
+            name: "adx-u16-u1",
+            f: add_mul_word_adx_u16_u1,
+            available: bmi2_adx,
+        },
+        Variant {
+            name: "adx-u16-ref",
+            f: add_mul_word_adx_u16_ref,
+            available: bmi2_adx,
+        },
     ]
 }
