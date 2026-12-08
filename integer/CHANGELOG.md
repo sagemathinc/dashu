@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Change
+- On x86-64 CPUs with BMI2 and ADX (detected at run time with `std`, or enabled at
+  compile time), the single-word multiply-accumulate kernel behind Montgomery
+  reduction and the Toom-3 evaluations runs as inline assembly: MULX products with two
+  independent carry chains (ADCX and ADOX), four words per loop iteration. The results
+  are identical to the portable loop, which remains the path on other CPUs and in the
+  `force_bits` builds. With the same CPUs, the two-word multiply-accumulate (the
+  schoolbook product's inner loop) runs as inline assembly from
+  12 words: MULX products, four additions per column on the two carry chains, each chain
+  parking its first carry in a product's high word of the next column.
+
 ### Fix
 - The extended gcd of large operands (`gcd_ext`, and the modular inverses built on it)
   could return the right gcd with wrong Bezout coefficients: a euclidean step with a

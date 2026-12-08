@@ -1,5 +1,7 @@
 pub(crate) mod add;
 
+pub(crate) mod kernels;
+
 #[path = "../generic/digits.rs"]
 pub(crate) mod digits;
 
