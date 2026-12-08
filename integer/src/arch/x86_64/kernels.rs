@@ -317,6 +317,115 @@ mod tests {
         }
     }
 
+    /// Operands placed flush against inaccessible pages, on both sides: a load or store
+    /// outside the slices faults (SIGSEGV) instead of reading or corrupting neighbouring
+    /// memory unnoticed. (Sanitizers don't instrument inline assembly; page protection does.)
+    #[cfg(unix)]
+    #[test]
+    fn kernels_touch_only_their_operands() {
+        if !has_mulx_adx() {
+            return;
+        }
+        struct Guarded {
+            base: *mut u8,
+            len: usize,
+            page: usize,
+        }
+        impl Guarded {
+            // three pages: inaccessible, accessible, inaccessible
+            fn new() -> Self {
+                // SAFETY: sysconf has no preconditions.
+                let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+                let len = 3 * page;
+                // SAFETY: a fresh anonymous private mapping; the result is checked below.
+                let base = unsafe {
+                    libc::mmap(
+                        core::ptr::null_mut(),
+                        len,
+                        libc::PROT_NONE,
+                        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                        -1,
+                        0,
+                    )
+                } as *mut u8;
+                assert!(base as isize != -1);
+                // SAFETY: page < len, inside the mapping.
+                let mid = unsafe { base.add(page) } as *mut libc::c_void;
+                assert_eq!(
+                    // SAFETY: the middle page of our own mapping.
+                    unsafe { libc::mprotect(mid, page, libc::PROT_READ | libc::PROT_WRITE) },
+                    0
+                );
+                Guarded { base, len, page }
+            }
+            // n words ending at the upper guard page, or starting at the lower one
+            fn slice(&mut self, n: usize, at_end: bool) -> &mut [Word] {
+                let words = self.page / 8;
+                let start = if at_end { words - n } else { 0 };
+                // SAFETY: the n words lie in the accessible middle page (n <= page / 8), mapped until drop.
+                unsafe {
+                    core::slice::from_raw_parts_mut(
+                        (self.base.add(self.page) as *mut Word).add(start),
+                        n,
+                    )
+                }
+            }
+        }
+        impl Drop for Guarded {
+            fn drop(&mut self) {
+                // SAFETY: the mapping made in new(), unmapped once.
+                unsafe { libc::munmap(self.base as *mut libc::c_void, self.len) };
+            }
+        }
+        let (mut gw, mut gb) = (Guarded::new(), Guarded::new());
+        for n in 0..=40 {
+            for (ew, eb) in [(true, true), (false, false), (true, false), (false, true)] {
+                let w = gw.slice(n, ew);
+                let b = gb.slice(n, eb);
+                for (i, x) in w.iter_mut().enumerate() {
+                    *x = Word::MAX - i as Word;
+                }
+                for (i, x) in b.iter_mut().enumerate() {
+                    *x = (i as Word).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+                }
+                let (mut want, bb) = (w.to_vec(), b.to_vec());
+                let c0 = portable_dword(&mut want, &bb, Word::MAX, 3, 5);
+                let c1 = add_mul_dword_same_len_in_place(w, b, Word::MAX, 3, 5).unwrap();
+                assert!(c0 == c1 && want == *w, "two-word kernel, n = {}", n);
+                let mut want = w.to_vec();
+                let c0 = portable(&mut want, Word::MAX, &bb);
+                let c1 = add_mul_word_same_len_in_place(w, Word::MAX, b).unwrap();
+                assert!(c0 == c1 && want == *w, "one-word kernel, n = {}", n);
+            }
+        }
+    }
+
+    #[test]
+    fn add_mul_dword_matches_the_portable_loop_on_random_words() {
+        if !has_mulx_adx() {
+            return;
+        }
+        // random words at the lengths the schoolbook product uses (12..=24) and beyond
+        let mut s: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s as Word
+        };
+        for n in 12..=64 {
+            for _ in 0..64 {
+                let w: Vec<Word> = (0..n).map(|_| next()).collect();
+                let b: Vec<Word> = (0..n).map(|_| next()).collect();
+                let (m0, m1, cin) = (next(), next(), next());
+                let (mut want, mut got) = (w.clone(), w.clone());
+                let c0 = portable_dword(&mut want, &b, m0, m1, cin);
+                let c1 = add_mul_dword_same_len_in_place(&mut got, &b, m0, m1, cin).unwrap();
+                assert!(c0 == c1 && want == got, "n = {}", n);
+            }
+        }
+    }
+
     #[test]
     fn add_mul_word_matches_the_portable_loop() {
         if !has_mulx_adx() {
