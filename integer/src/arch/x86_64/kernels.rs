@@ -426,6 +426,15 @@ mod tests {
         }
     }
 
+    /// The kernel tests above return early on a CPU without MULX/ADX; a CI job that must
+    /// exercise the assembly sets `DASHU_REQUIRE_MULX_ADX=1`, and this fails if it can't.
+    #[test]
+    fn mulx_adx_present_where_required() {
+        if std::env::var("DASHU_REQUIRE_MULX_ADX").map_or(false, |v| v == "1") {
+            assert!(has_mulx_adx(), "DASHU_REQUIRE_MULX_ADX=1, but this CPU lacks BMI2 or ADX");
+        }
+    }
+
     #[test]
     fn add_mul_word_matches_the_portable_loop() {
         if !has_mulx_adx() {
