@@ -108,13 +108,13 @@ unsafe fn add_mul_word_same_len_in_place_mulx_adx(
         "mov {lo:e}, 0",
         "adox {hip}, {lo}",
         "adcx {hip}, {lo}",
-        inout("rcx") -(m as isize) => _,
-        in("rdx") mult,
         b = in(reg) b_end,
         w = in(reg) w_end,
         hi = out(reg) _,
         lo = out(reg) _,
         hip = inout(reg) carry,
+        inout("rcx") -(m as isize) => _,
+        in("rdx") mult,
         options(nostack),
     );
     carry
@@ -215,8 +215,6 @@ unsafe fn add_mul_dword_same_len_in_place_mulx_adx(
             "movzx {of}, dl",
             "setc dl",
             "movzx {cf}, dl",
-            inout("rcx") -(m as isize) => _,
-            out("rdx") _,
             mp = in(reg) mults.as_ptr(),
             y = in(reg) rhs.as_ptr().add(base + m),
             w = in(reg) words.as_mut_ptr().add(base + m),
@@ -231,6 +229,8 @@ unsafe fn add_mul_dword_same_len_in_place_mulx_adx(
             r7 = out(reg) _,
             of = lateout(reg) of,
             cf = lateout(reg) cf,
+            inout("rcx") -(m as isize) => _,
+            out("rdx") _,
             options(nostack),
         );
     } else {
@@ -241,7 +241,8 @@ unsafe fn add_mul_dword_same_len_in_place_mulx_adx(
     (s as Word, h1p.wrapping_add((s >> 64) as Word))
 }
 
-#[cfg(test)]
+// (the tests need std: its CPU detection, and the env and allocation the tests use)
+#[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
 
