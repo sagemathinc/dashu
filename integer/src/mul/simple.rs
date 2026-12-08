@@ -251,7 +251,7 @@ fn add_mul_chunk(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
             let carry = add_mul_word_same_len_in_place(&mut c[i..i + n], m, a);
             overflow |= add::add_word_in_place(&mut c[i + n..], carry);
         }
-        return overflow;
+        overflow
     }
 
     #[cfg(not(any(target_pointer_width = "32", force_bits = "32")))]
@@ -367,7 +367,7 @@ fn sub_mul_chunk(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
             let borrow = sub_mul_word_same_len_in_place(&mut c[i..i + n], m, a);
             borrow_out |= add::sub_word_in_place(&mut c[i + n..], borrow);
         }
-        return borrow_out;
+        borrow_out
     }
 
     #[cfg(not(any(target_pointer_width = "32", force_bits = "32")))]
