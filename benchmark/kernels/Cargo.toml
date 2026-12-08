@@ -1,0 +1,12 @@
+[package]
+name = "dashu-kernels"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Word kernel variants for dashu-int: a differential gate and a timing driver (not part of the published crates)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+
+[profile.release]
+debug = false
