@@ -5,7 +5,7 @@ Parameters per variant: the unroll factor k (words per iteration) and how the
 n mod k leading words are handled ("u1": the one-word asm loop, "ref": the
 portable Rust kernel). Writes src/x86_64_gen.rs; the gate checks every variant.
 """
-import itertools, sys
+import itertools, subprocess, sys
 
 def body(k):
     lines = []
@@ -78,4 +78,7 @@ for k, rem in itertools.product([2, 4, 8, 16], ["u1", "ref"]):
     out.append(code)
     reg.append(f'        Variant {{ name: "{name}", f: {fn}, available: bmi2_adx }},')
 out.append("pub fn add_mul_word_variants() -> Vec<Variant<AddMulWord>> {\n    vec![\n" + "\n".join(reg) + "\n    ]\n}\n")
-open(sys.argv[1] if len(sys.argv) > 1 else "src/x86_64_gen.rs", "w").write("\n".join(out))
+path = sys.argv[1] if len(sys.argv) > 1 else "src/x86_64_gen.rs"
+open(path, "w").write("\n".join(out))
+# (formatted as cargo fmt leaves it, so the committed file is exactly the generator's output)
+subprocess.run(["rustfmt", "--edition", "2021", path], check=True)
