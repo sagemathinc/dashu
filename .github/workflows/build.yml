@@ -31,6 +31,8 @@ jobs:
     name: Check
     runs-on: ubuntu-latest
     strategy:
+      # (one stale toolchain must not cancel the others)
+      fail-fast: false
       matrix:
         rust: [stable, "1.85", "1.68"]
     steps:

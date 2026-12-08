@@ -263,8 +263,7 @@ fn add_mul_chunk(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
         for pair in &mut pairs {
             let (carry_lo, carry_hi) =
                 add_mul_dword_same_len_in_place(&mut c[i..i + n], a, pair[0], pair[1]);
-            overflow |=
-                add::add_dword_in_place(&mut c[i + n..], double_word(carry_lo, carry_hi));
+            overflow |= add::add_dword_in_place(&mut c[i + n..], double_word(carry_lo, carry_hi));
             i += 2;
         }
 
@@ -380,8 +379,7 @@ fn sub_mul_chunk(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
         for pair in &mut pairs {
             let (carry_lo, carry_hi) =
                 sub_mul_dword_same_len_in_place(&mut c[i..i + n], a, pair[0], pair[1]);
-            borrow_out |=
-                add::sub_dword_in_place(&mut c[i + n..], double_word(carry_lo, carry_hi));
+            borrow_out |= add::sub_dword_in_place(&mut c[i + n..], double_word(carry_lo, carry_hi));
             i += 2;
         }
 
