@@ -61,6 +61,10 @@ proptest = "~1.7"
 
 criterion = { version = "0.5.1", features = ["html_reports"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+# (the x86-64 assembly kernels' guard-page test maps inaccessible pages around its operands)
+libc = "0.2"
+
 [lib]
 bench = false
 

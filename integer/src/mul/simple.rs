@@ -16,6 +16,15 @@ const CHUNK_LEN: usize = 1024;
 /// Max supported Smaller factor length.
 pub const MAX_SMALLER_LEN: usize = CHUNK_LEN;
 
+/// From this many words, the two-word multiply-accumulate on x86-64 CPUs with MULX and ADX
+/// runs as inline assembly (`arch::kernels`) instead of the compiled loop (measured against
+/// the loop's BMI2 build: 0.96 of its time at 12 words, 0.90 at 16, 0.84 at 24, 0.76 at 64).
+#[cfg(all(
+    target_arch = "x86_64",
+    not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+))]
+const ADX_DWORD_MIN_LEN: usize = 12;
+
 /// words += mult * rhs
 ///
 /// Returns carry.
@@ -24,6 +33,13 @@ pub fn add_mul_word_same_len_in_place(words: &mut [Word], mult: Word, rhs: &[Wor
     assert!(words.len() == rhs.len());
     if mult == 0 {
         return 0;
+    }
+    #[cfg(all(
+        target_arch = "x86_64",
+        not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+    ))]
+    if let Some(carry) = crate::arch::kernels::add_mul_word_same_len_in_place(words, mult, rhs) {
+        return carry;
     }
 
     let mut carry: Word = 0;
@@ -173,6 +189,17 @@ pub fn add_mul_dword_same_len_in_place(
     mult0: Word,
     mult1: Word,
 ) -> (Word, Word) {
+    #[cfg(all(
+        target_arch = "x86_64",
+        not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+    ))]
+    if words.len() >= ADX_DWORD_MIN_LEN {
+        if let Some(carries) =
+            crate::arch::kernels::add_mul_dword_same_len_in_place(words, rhs, mult0, mult1, 0)
+        {
+            return carries;
+        }
+    }
     // Crate already built with BMI2: `_impl` itself uses `mulx`, skip the check.
     #[cfg(target_feature = "bmi2")]
     {

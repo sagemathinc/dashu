@@ -6,6 +6,13 @@ pub(crate) use arch_impl::add;
 pub(crate) use arch_impl::digits;
 pub(crate) use arch_impl::word;
 
+// (the x86-64 assembly kernels; the `force_bits` builds use the generic modules instead)
+#[cfg(all(
+    target_arch = "x86_64",
+    not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+))]
+pub(crate) use arch_impl::kernels;
+
 #[cfg(not(any(force_bits = "16", target_pointer_width = "16")))]
 pub(crate) use arch_impl::ntt;
 

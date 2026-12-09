@@ -63,6 +63,8 @@ jobs:
     env:
       RUST_BACKTRACE: 1
       RUSTFLAGS: -D warnings
+      # (the x86-64 assembly kernels must actually run here: fail if the runner lacks BMI2/ADX)
+      DASHU_REQUIRE_MULX_ADX: 1
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
