@@ -21,6 +21,7 @@ pub(crate) mod calls {
         pub(crate) static SUB_ROWS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static ADD_DWORD: Cell<u64> = const { Cell::new(0) };
         pub(crate) static SQR_DIAG: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static SQR_ROWS: Cell<u64> = const { Cell::new(0) };
     }
     pub(crate) fn bump(c: &'static std::thread::LocalKey<Cell<u64>>) {
         c.with(|x| x.set(x.get() + 1));
@@ -419,6 +420,8 @@ pub(crate) fn sqr_triangle(b: &mut [Word], a: &[Word]) -> Option<()> {
 /// The CPU must have BMI2 and ADX, and `b.len() == 2 * a.len()`.
 #[target_feature(enable = "bmi2,adx")]
 unsafe fn sqr_triangle_mulx_adx(b: &mut [Word], a: &[Word]) {
+    #[cfg(all(test, feature = "std"))]
+    calls::bump(&calls::SQR_ROWS);
     let n = a.len();
     for i in 0..n.saturating_sub(1) {
         let rhs = &a[i + 1..];
@@ -687,14 +690,18 @@ mod tests {
             let _carry = crate::mul::add_mul_dword_same_len_in_place(&mut w, &b, 5, 7);
         });
         let mut sq = vec![0 as Word; 2 * n];
+        // (a 20-word square: the triangle's rows from 20 words, then the fused pass)
+        let rows_before = calls::get(&calls::SQR_ROWS);
         let t5 = ran(&calls::SQR_DIAG, &mut || {
             crate::sqr::sqr(&mut sq, &a, &mut mem);
         });
+        let t6 = calls::get(&calls::SQR_ROWS) > rows_before;
         let mut want = vec![0 as Word; 2 * n];
         let _carry = crate::mul::add_signed_mul(&mut want, Positive, &a, &a, &mut mem);
         assert_eq!(sq, want, "the square by the kernels against a a");
         let took = [
             ("sqr_double_add_diagonal", t5),
+            ("sqr_triangle", t6),
             ("add_mul_rows", t0),
             ("sub_mul_rows", t1),
             ("add_mul_word", t2),
