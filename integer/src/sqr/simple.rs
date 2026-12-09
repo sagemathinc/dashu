@@ -7,6 +7,14 @@ use crate::{
     primitive::{double_word, split_dword},
 };
 
+/// From this many words, the square's triangle runs through the one-row MULX/ADX
+/// kernel (measured: below it the short rows cost more than the kernel saves).
+#[cfg(all(
+    target_arch = "x86_64",
+    not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+))]
+const SQR_ROWS_MIN: usize = 20;
+
 pub fn square(b: &mut [Word], a: &[Word]) {
     debug_assert!(b.len() == a.len() * 2);
     let n = a.len();
@@ -35,6 +43,16 @@ pub fn square(b: &mut [Word], a: &[Word]) {
     // trailing carry.)
     let mut cy: Word = 0;
     let mut i = 0;
+    // On x86-64 CPUs with MULX and ADX, from SQR_ROWS_MIN words, the triangle by
+    // the one-row kernel (b starts zero, so each row's carry lands in an untouched
+    // word and cy stays 0).
+    #[cfg(all(
+        target_arch = "x86_64",
+        not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+    ))]
+    if n >= SQR_ROWS_MIN && arch::kernels::sqr_triangle(b, a).is_some() {
+        i = n;
+    }
     while i + 2 < n {
         let m0 = a[i];
         let m1 = a[i + 1];
@@ -81,6 +99,15 @@ pub fn square(b: &mut [Word], a: &[Word]) {
     }
 
     // ---- second step: double the triangle and add the diagonal a[i]^2 ----
+    // (on x86-64 CPUs with MULX and ADX, in one two-chain sweep; the triangle's
+    // trailing carry cy is 0 here, as below it is ~always)
+    #[cfg(all(
+        target_arch = "x86_64",
+        not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+    ))]
+    if cy == 0 && arch::kernels::sqr_double_add_diagonal(b, a).is_some() {
+        return;
+    }
     let (mut c1, mut c2) = (false, false);
     for (m, b01) in a.iter().zip(b.chunks_exact_mut(2)) {
         let b0 = b01.first().unwrap();

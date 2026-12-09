@@ -20,6 +20,8 @@ pub(crate) mod calls {
         pub(crate) static ADD_ROWS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static SUB_ROWS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static ADD_DWORD: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static SQR_DIAG: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static SQR_ROWS: Cell<u64> = const { Cell::new(0) };
     }
     pub(crate) fn bump(c: &'static std::thread::LocalKey<Cell<u64>>) {
         c.with(|x| x.set(x.get() + 1));
@@ -323,6 +325,114 @@ unsafe fn sub_mul_rows_mulx_adx(c: &mut [Word], a: &[Word], b: &[Word]) -> bool 
     borrow_out
 }
 
+/// The last step of a square: `b = 2 b + sum a[i]^2 B^(2i)` (b holds the
+/// off-diagonal triangle, 2n words), in one sweep with two carry chains: ADOX
+/// doubles each word (b + b on the overflow flag) and ADCX adds the diagonal
+/// square's low or high word (on the carry flag).  The square fits in 2n words,
+/// so both chains end with no carry.  `None` when this CPU lacks MULX or ADX.
+#[inline]
+pub(crate) fn sqr_double_add_diagonal(b: &mut [Word], a: &[Word]) -> Option<()> {
+    if !has_mulx_adx() {
+        return None;
+    }
+    assert!(b.len() == 2 * a.len());
+    if a.is_empty() {
+        return Some(());
+    }
+    // SAFETY: the CPU has MULX and ADX (checked above); b has 2n words.
+    unsafe { sqr_double_add_diagonal_mulx_adx(b, a) };
+    Some(())
+}
+
+/// # Safety
+/// The CPU must have BMI2 and ADX, `b.len() == 2 * a.len()` and `a` nonempty.
+#[target_feature(enable = "bmi2,adx")]
+unsafe fn sqr_double_add_diagonal_mulx_adx(b: &mut [Word], a: &[Word]) {
+    #[cfg(all(test, feature = "std"))]
+    calls::bump(&calls::SQR_DIAG);
+    let n = a.len();
+    // SAFETY: one past the end of `a` (n words), a valid pointer to form.
+    let a_end = unsafe { a.as_ptr().add(n) };
+    // SAFETY: one past the end of `b` (2n words), a valid pointer to form.
+    let b_end = unsafe { b.as_mut_ptr().add(2 * n) };
+    let (of, cf): (Word, Word);
+    // SAFETY: the CPU has MULX and ADX (the caller's contract).  The loop reads
+    // a[i] and reads then writes b[2i] and b[2i + 1] for i < n only, through
+    // [a_end + 8*rcx] and [b_end + 16*rcx + d] (the second as [b_end + 8*r2 + d]
+    // with r2 = 2 rcx), rcx running from -n up to 0; no other memory and no
+    // stack.  Registers: `a`, `b` (inputs, not written), `lo`, `hi`, `t` (scratch
+    // outputs), `r2` (the doubled index, written), rcx (the index, consumed),
+    // rdx (MULX's source, written: an output).  LEA, JRCXZ and MOV leave CF and OF
+    // alone, so both chains survive across iterations; SETO/SETC read them at
+    // the end for the caller's check.
+    unsafe {
+        asm!(
+            // (clears CF and OF)
+            "xor {t:e}, {t:e}",
+            "2:",
+            "mov rdx, qword ptr [{a} + 8*rcx]",
+            "mulx {hi}, {lo}, rdx",
+            "mov {t}, qword ptr [{b} + 8*{r2}]",
+            "adox {t}, {t}",
+            "adcx {t}, {lo}",
+            "mov qword ptr [{b} + 8*{r2}], {t}",
+            "mov {t}, qword ptr [{b} + 8*{r2} + 8]",
+            "adox {t}, {t}",
+            "adcx {t}, {hi}",
+            "mov qword ptr [{b} + 8*{r2} + 8], {t}",
+            "lea {r2}, [{r2} + 2]",
+            "lea rcx, [rcx + 1]",
+            "jrcxz 3f",
+            "jmp 2b",
+            "3:",
+            "seto {lo:l}",
+            "setc {hi:l}",
+            a = in(reg) a_end,
+            b = in(reg) b_end,
+            lo = out(reg) of,
+            hi = out(reg) cf,
+            t = out(reg) _,
+            r2 = inout(reg) -(2 * n as isize) => _,
+            inout("rcx") -(n as isize) => _,
+            out("rdx") _,
+            options(nostack),
+        );
+    }
+    debug_assert!(of & 0xff == 0 && cf & 0xff == 0, "a square overflowed 2n words");
+}
+
+/// The off-diagonal triangle of a square: `b[2i+1 .. n+i] += a[i] * a[i+1..n]` for
+/// each i < n - 1, each row's carry stored at `b[n+i]` (b starts zero, so that word
+/// is untouched when the row ends), by the one-row kernel, all rows in one call.
+/// `None` when this CPU lacks MULX or ADX.
+#[inline]
+pub(crate) fn sqr_triangle(b: &mut [Word], a: &[Word]) -> Option<()> {
+    if !has_mulx_adx() {
+        return None;
+    }
+    assert!(b.len() == 2 * a.len());
+    // SAFETY: the CPU has MULX and ADX (checked above); b has 2n words.
+    unsafe { sqr_triangle_mulx_adx(b, a) };
+    Some(())
+}
+
+/// # Safety
+/// The CPU must have BMI2 and ADX, and `b.len() == 2 * a.len()`.
+#[target_feature(enable = "bmi2,adx")]
+unsafe fn sqr_triangle_mulx_adx(b: &mut [Word], a: &[Word]) {
+    #[cfg(all(test, feature = "std"))]
+    calls::bump(&calls::SQR_ROWS);
+    let n = a.len();
+    for i in 0..n.saturating_sub(1) {
+        let rhs = &a[i + 1..];
+        // SAFETY: the caller's contract (the features); the row is n - 1 - i words, as rhs is.
+        let carry =
+            unsafe { add_mul_word_same_len_in_place_mulx_adx(&mut b[2 * i + 1..n + i], a[i], rhs) };
+        debug_assert!(b[n + i] == 0);
+        b[n + i] = carry;
+    }
+}
+
 static ZERO: Word = 0;
 
 /// `words += rhs * (mult0 + mult1 * B) + carry_in` over equal lengths, returning the two carry
@@ -579,7 +689,19 @@ mod tests {
         let t4 = ran(&calls::ADD_DWORD, &mut || {
             let _carry = crate::mul::add_mul_dword_same_len_in_place(&mut w, &b, 5, 7);
         });
+        let mut sq = vec![0 as Word; 2 * n];
+        // (a 20-word square: the triangle's rows from 20 words, then the fused pass)
+        let rows_before = calls::get(&calls::SQR_ROWS);
+        let t5 = ran(&calls::SQR_DIAG, &mut || {
+            crate::sqr::sqr(&mut sq, &a, &mut mem);
+        });
+        let t6 = calls::get(&calls::SQR_ROWS) > rows_before;
+        let mut want = vec![0 as Word; 2 * n];
+        let _carry = crate::mul::add_signed_mul(&mut want, Positive, &a, &a, &mut mem);
+        assert_eq!(sq, want, "the square by the kernels against a a");
         let took = [
+            ("sqr_double_add_diagonal", t5),
+            ("sqr_triangle", t6),
             ("add_mul_rows", t0),
             ("sub_mul_rows", t1),
             ("add_mul_word", t2),

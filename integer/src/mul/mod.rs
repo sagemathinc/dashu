@@ -15,8 +15,22 @@ use static_assertions::const_assert;
 /// If smaller operand length <= this, simple multiplication will be used.
 #[cfg(any(target_pointer_width = "32", force_bits = "32"))]
 const THRESHOLD_SIMPLE_DEFAULT: usize = 32;
-#[cfg(not(any(target_pointer_width = "32", force_bits = "32")))]
+#[cfg(all(
+    any(target_pointer_width = "16", force_bits = "16"),
+    not(any(target_pointer_width = "32", force_bits = "32"))
+))]
 const THRESHOLD_SIMPLE_DEFAULT: usize = 24;
+/// (64-bit words: 48, measured after the MULX/ADX rows made the schoolbook
+/// faster: against 24, 1.26x at 40 words, 1.35x at 64 and 1.23x at 200 through
+/// Karatsuba and Toom-3 on such CPUs; on the portable path 1.14x at 32 words and
+/// within 3% elsewhere)
+#[cfg(not(any(
+    target_pointer_width = "32",
+    force_bits = "32",
+    target_pointer_width = "16",
+    force_bits = "16"
+)))]
+const THRESHOLD_SIMPLE_DEFAULT: usize = 48;
 const_assert!(THRESHOLD_SIMPLE_DEFAULT <= simple::MAX_SMALLER_LEN);
 const_assert!(THRESHOLD_SIMPLE_DEFAULT + 1 >= karatsuba::MIN_LEN);
 

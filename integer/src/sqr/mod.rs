@@ -18,6 +18,23 @@ mod simple;
 pub(crate) mod toom_3;
 
 /// If operand length <= this, simple squaring will be used.
+/// (64-bit words: 128, measured: against 30, squares of 32-200 words take
+/// 0.55-0.65 of the time with the MULX/ADX kernels and 0.62-0.84 on the portable
+/// path, where the Karatsuba square's overhead outweighed its saving; 32-bit
+/// words keep 30 until measured)
+#[cfg(not(any(
+    target_pointer_width = "32",
+    force_bits = "32",
+    target_pointer_width = "16",
+    force_bits = "16"
+)))]
+const THRESHOLD_SIMPLE_SQR_DEFAULT: usize = 128;
+#[cfg(any(
+    target_pointer_width = "32",
+    force_bits = "32",
+    target_pointer_width = "16",
+    force_bits = "16"
+))]
 const THRESHOLD_SIMPLE_SQR_DEFAULT: usize = 30;
 const_assert!(THRESHOLD_SIMPLE_SQR_DEFAULT + 1 >= karatsuba::MIN_LEN);
 
