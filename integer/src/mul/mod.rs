@@ -43,6 +43,11 @@ const THRESHOLD_KARATSUBA_DEFAULT: usize = 192;
 const THRESHOLD_KARATSUBA_DEFAULT: usize = 96;
 const_assert!(THRESHOLD_KARATSUBA_DEFAULT + 1 >= toom_3::MIN_LEN);
 
+/// If smaller operand length <= this (and above the Karatsuba threshold),
+/// Toom-3 multiplication will be used; above it, Toom-4.
+const THRESHOLD_TOOM_3_DEFAULT: usize = 300;
+const_assert!(THRESHOLD_TOOM_3_DEFAULT + 1 >= toom_4::MIN_LEN);
+
 /// If smaller operand length > this, NTT multiplication will be used.
 #[cfg(not(any(force_bits = "16", target_pointer_width = "16")))]
 const THRESHOLD_NTT_DEFAULT: usize = ntt::THRESHOLD_NTT;
@@ -84,6 +89,18 @@ mod threshold {
         super::THRESHOLD_KARATSUBA_DEFAULT
     }
     #[inline]
+    pub fn toom_3() -> usize {
+        #[cfg(feature = "tuning")]
+        {
+            if let Ok(s) = std::env::var("DASHU_THRESHOLD_TOOM_3_MUL") {
+                if let Ok(v) = s.parse() {
+                    return v;
+                }
+            }
+        }
+        super::THRESHOLD_TOOM_3_DEFAULT
+    }
+    #[inline]
     pub fn ntt() -> usize {
         #[cfg(feature = "tuning")]
         {
@@ -103,6 +120,7 @@ mod karatsuba;
 pub(crate) mod ntt;
 mod simple;
 pub(crate) mod toom_3;
+pub(crate) mod toom_4;
 
 pub use simple::{
     add_mul_dword_same_len_in_place, add_mul_word_in_place, add_mul_word_same_len_in_place,
@@ -176,8 +194,10 @@ pub fn memory_requirement_up_to(total_len: usize, smaller_len: usize) -> Layout 
         memory::zero_layout()
     } else if smaller_len <= threshold::karatsuba() {
         karatsuba::memory_requirement_up_to(smaller_len)
-    } else if smaller_len <= threshold::ntt() {
+    } else if smaller_len <= threshold::toom_3().min(threshold::ntt()) {
         toom_3::memory_requirement_up_to(smaller_len)
+    } else if smaller_len <= threshold::ntt() {
+        toom_4::memory_requirement_up_to(smaller_len)
     } else {
         // NTT path — only available on 64-bit word targets.
         #[cfg(not(any(force_bits = "16", target_pointer_width = "16")))]
@@ -226,8 +246,10 @@ pub fn add_signed_mul<'a>(
         simple::add_signed_mul(c, sign, a, b, memory)
     } else if b.len() <= threshold::karatsuba() {
         karatsuba::add_signed_mul(c, sign, a, b, memory)
-    } else if b.len() <= threshold::ntt() {
+    } else if b.len() <= threshold::toom_3().min(threshold::ntt()) {
         toom_3::add_signed_mul(c, sign, a, b, memory)
+    } else if b.len() <= threshold::ntt() {
+        toom_4::add_signed_mul(c, sign, a, b, memory)
     } else {
         #[cfg(not(any(force_bits = "16", target_pointer_width = "16")))]
         {
@@ -259,8 +281,10 @@ pub fn add_signed_mul_same_len(
         simple::add_signed_mul_same_len(c, sign, a, b, memory)
     } else if n <= threshold::karatsuba() {
         karatsuba::add_signed_mul_same_len(c, sign, a, b, memory)
-    } else if n <= threshold::ntt() {
+    } else if n <= threshold::toom_3().min(threshold::ntt()) {
         toom_3::add_signed_mul_same_len(c, sign, a, b, memory)
+    } else if n <= threshold::ntt() {
+        toom_4::add_signed_mul_same_len(c, sign, a, b, memory)
     } else {
         #[cfg(not(any(force_bits = "16", target_pointer_width = "16")))]
         {

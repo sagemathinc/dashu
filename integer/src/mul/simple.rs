@@ -616,12 +616,12 @@ mod tests {
         use crate::Sign::Positive;
         use std::time::Instant;
         let mut rng = StdRng::seed_from_u64(0xbac5);
-        for n in [4usize, 8, 12, 16, 24, 32, 48, 64, 96] {
+        for n in [200usize, 300, 400, 500, 700, 1000, 1500, 2000, 3000, 4000] {
             let a: Vec<Word> = (0..n).map(|_| rng.gen()).collect();
             let b: Vec<Word> = (0..n).map(|_| rng.gen()).collect();
             let mut alloc = MemoryAllocation::new(crate::mul::memory_requirement_up_to(2 * n, n));
             let mut c = vec![0 as Word; 2 * n];
-            let reps = 4_000_000 / (n * n) + 10;
+            let reps = 40_000_000 / (n * n) + 3;
             let mut best = f64::MAX;
             for _ in 0..9 {
                 let t = Instant::now();
@@ -638,11 +638,18 @@ mod tests {
                 }
                 best = best.min(t.elapsed().as_secs_f64() / reps as f64);
             }
-            std::println!(
-                "{n:>4} words: {:>9.1} ns, {:.3} ns per word product",
-                best * 1e9,
-                best * 1e9 / (n * n) as f64
-            );
+            let mut sbest = f64::MAX;
+            let mut salloc = MemoryAllocation::new(crate::sqr::memory_requirement_exact(n));
+            for _ in 0..9 {
+                let t = Instant::now();
+                for _ in 0..reps {
+                    c.fill(0);
+                    crate::sqr::sqr(&mut c, &a, &mut salloc.memory());
+                    core::hint::black_box(&mut c);
+                }
+                sbest = sbest.min(t.elapsed().as_secs_f64() / reps as f64);
+            }
+            std::println!("{n:>4} words: mul {:>9.1} us, sqr {:>9.1} us", best * 1e6, sbest * 1e6);
         }
     }
 
