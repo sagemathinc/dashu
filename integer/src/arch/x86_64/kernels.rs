@@ -8,6 +8,27 @@
 use crate::arch::word::Word;
 use core::arch::asm;
 
+/// Tests: how many times each assembly kernel ran on this thread, so a test can
+/// check that the dispatch takes them (a dispatch that stopped calling one
+/// would still give right results through the portable loops).
+#[cfg(test)]
+pub(crate) mod calls {
+    use core::cell::Cell;
+    std::thread_local! {
+        pub(crate) static ADD_ROW: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static SUB_ROW: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static ADD_ROWS: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static SUB_ROWS: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static ADD_DWORD: Cell<u64> = const { Cell::new(0) };
+    }
+    pub(crate) fn bump(c: &'static std::thread::LocalKey<Cell<u64>>) {
+        c.with(|x| x.set(x.get() + 1));
+    }
+    pub(crate) fn get(c: &'static std::thread::LocalKey<Cell<u64>>) -> u64 {
+        c.with(|x| x.get())
+    }
+}
+
 /// Whether this CPU has MULX (BMI2) and ADCX/ADOX (ADX).
 ///
 /// With the `std` feature the answer comes from the standard library's feature
@@ -65,6 +86,8 @@ unsafe fn add_mul_word_same_len_in_place_mulx_adx(
     mult: Word,
     rhs: &[Word],
 ) -> Word {
+    #[cfg(test)]
+    calls::bump(&calls::ADD_ROW);
     assert!(words.len() == rhs.len());
     let n = words.len();
     let r = n % 4;
@@ -151,6 +174,8 @@ unsafe fn sub_mul_word_same_len_in_place_mulx_adx(
     mult: Word,
     rhs: &[Word],
 ) -> Word {
+    #[cfg(test)]
+    calls::bump(&calls::SUB_ROW);
     assert!(words.len() == rhs.len());
     let n = words.len();
     let r = n % 4;
@@ -164,8 +189,9 @@ unsafe fn sub_mul_word_same_len_in_place_mulx_adx(
     if m == 0 {
         return carry;
     }
-    // SAFETY: (pointer arithmetic) one past the end of each slice.
+    // SAFETY: one past the end of `words` (n words), a valid pointer to form.
     let w_end = unsafe { words.as_mut_ptr().add(n) };
+    // SAFETY: one past the end of `rhs` (n words: the lengths are equal).
     let b_end = unsafe { rhs.as_ptr().add(n) };
     // SAFETY: the CPU has MULX and ADX (the caller's contract).  The loop reads
     // rhs[r..n] and reads then writes words[r..n] only, through [end + 8*rcx + d] with
@@ -248,6 +274,8 @@ pub(crate) fn add_mul_rows(c: &mut [Word], a: &[Word], b: &[Word]) -> Option<boo
 /// The CPU must have BMI2 and ADX, and `c.len() == a.len() + b.len()`.
 #[target_feature(enable = "bmi2,adx")]
 unsafe fn add_mul_rows_mulx_adx(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
+    #[cfg(test)]
+    calls::bump(&calls::ADD_ROWS);
     let n = a.len();
     let mut overflow = false;
     for (i, &m) in b.iter().enumerate() {
@@ -279,6 +307,8 @@ pub(crate) fn sub_mul_rows(c: &mut [Word], a: &[Word], b: &[Word]) -> Option<boo
 /// The CPU must have BMI2 and ADX, and `c.len() == a.len() + b.len()`.
 #[target_feature(enable = "bmi2,adx")]
 unsafe fn sub_mul_rows_mulx_adx(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
+    #[cfg(test)]
+    calls::bump(&calls::SUB_ROWS);
     let n = a.len();
     let mut borrow_out = false;
     for (i, &m) in b.iter().enumerate() {
@@ -333,6 +363,8 @@ unsafe fn add_mul_dword_same_len_in_place_mulx_adx(
     mult1: Word,
     carry_in: Word,
 ) -> (Word, Word) {
+    #[cfg(test)]
+    calls::bump(&calls::ADD_DWORD);
     assert!(words.len() == rhs.len());
     let n = words.len();
     // the pending words of the next column: hi0[c-1], lo1[c-1], hi1[c-1], hi1[c-2]
@@ -494,9 +526,69 @@ mod tests {
                     assert!(c0 == c1 && want == got, "n = {n}, kind {kind}, mult = {mult:#x}");
                     let mut lib = w.clone();
                     let c2 = crate::mul::sub_mul_word_same_len_in_place(&mut lib, mult, &b);
-                    assert!(c2 == c0 && lib == want, "the dispatching row, n = {n}, mult = {mult:#x}");
+                    assert!(
+                        c2 == c0 && lib == want,
+                        "the dispatching row, n = {n}, mult = {mult:#x}"
+                    );
                 }
             }
+        }
+    }
+
+    /// The dispatch takes every kernel on a CPU with MULX and ADX: the schoolbook
+    /// product's rows (adding and, for a negative sign, subtracting), the
+    /// one-row kernels through the crate's row functions, and the two-row
+    /// kernel through its row function.  (On another CPU, only that none ran;
+    /// the CI leg that needs them sets DASHU_REQUIRE_MULX_ADX=1, which
+    /// `mulx_adx_present_where_required` enforces.)
+    #[test]
+    fn the_dispatch_takes_the_kernels() {
+        use crate::Sign::{Negative, Positive};
+        let n = 20; // (a schoolbook product: below the Karatsuba threshold)
+        let a: Vec<Word> = (0..n as u64)
+            .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+            .collect();
+        let b: Vec<Word> = (0..n as u64)
+            .map(|i| i.wrapping_mul(0xc2b2_ae3d_27d4_eb4f) | 1)
+            .collect();
+        let mut alloc =
+            crate::memory::MemoryAllocation::new(crate::mul::memory_requirement_up_to(2 * n, n));
+        let mut c = vec![0 as Word; 2 * n];
+        let mut w = a.clone();
+        // each counter read around its own entry point only (the row functions
+        // also run the one-row kernels)
+        let ran = |counter: &'static std::thread::LocalKey<core::cell::Cell<u64>>,
+                   f: &mut dyn FnMut()| {
+            let before = calls::get(counter);
+            f();
+            calls::get(counter) > before
+        };
+        let mut mem = alloc.memory();
+        let t0 = ran(&calls::ADD_ROWS, &mut || {
+            let _carry = crate::mul::add_signed_mul(&mut c, Positive, &a, &b, &mut mem);
+        });
+        let t1 = ran(&calls::SUB_ROWS, &mut || {
+            let _carry = crate::mul::add_signed_mul(&mut c, Negative, &a, &b, &mut mem);
+        });
+        let t2 = ran(&calls::ADD_ROW, &mut || {
+            let _carry = crate::mul::add_mul_word_same_len_in_place(&mut w, 3, &b);
+        });
+        let t3 = ran(&calls::SUB_ROW, &mut || {
+            let _carry = crate::mul::sub_mul_word_same_len_in_place(&mut w, 3, &b);
+        });
+        let t4 = ran(&calls::ADD_DWORD, &mut || {
+            let _carry = crate::mul::add_mul_dword_same_len_in_place(&mut w, &b, 5, 7);
+        });
+        let took = [
+            ("add_mul_rows", t0),
+            ("sub_mul_rows", t1),
+            ("add_mul_word", t2),
+            ("sub_mul_word", t3),
+            ("add_mul_dword", t4),
+        ];
+        assert!(c.iter().all(|&x| x == 0), "a b - a b");
+        for (name, took) in took {
+            assert_eq!(took, has_mulx_adx(), "{name}: the kernel ran: {took}");
         }
     }
 

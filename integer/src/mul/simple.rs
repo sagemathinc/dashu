@@ -627,13 +627,22 @@ mod tests {
                 let t = Instant::now();
                 for _ in 0..reps {
                     c.fill(0);
-                    let _ = crate::mul::add_signed_mul_same_len(&mut c, Positive, &a, &b, &mut alloc.memory());
+                    let _carry = crate::mul::add_signed_mul_same_len(
+                        &mut c,
+                        Positive,
+                        &a,
+                        &b,
+                        &mut alloc.memory(),
+                    );
                     core::hint::black_box(&mut c);
                 }
                 best = best.min(t.elapsed().as_secs_f64() / reps as f64);
             }
-            std::println!("{n:>4} words: {:>9.1} ns, {:.3} ns per word product", best * 1e9, best * 1e9 / (n * n) as f64);
+            std::println!(
+                "{n:>4} words: {:>9.1} ns, {:.3} ns per word product",
+                best * 1e9,
+                best * 1e9 / (n * n) as f64
+            );
         }
     }
-
 }
