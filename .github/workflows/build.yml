@@ -46,6 +46,18 @@ jobs:
       - name: Drop postgres/diesel/dev-deps for Rust 1.68
         if: matrix.rust == '1.68'
         run: python3 .github/workflows/drop_incompatible_deps_for_msrv.py
+      # Resolve the lock file with stable Cargo's rust-version-aware resolver
+      # (`incompatible-rust-versions = "fallback"`, Cargo >= 1.84): each
+      # dependency at its newest version whose own rust-version fits the
+      # workspace's, so a new release that raises a transitive MSRV
+      # (serde_core 1.71, ctutils 1.87, postcard and sha2 1.88 ...) no longer
+      # breaks the old-toolchain jobs one package at a time.  The pins below
+      # (stable Cargo too) stay for the packages that don't declare one.
+      - name: Resolve dependencies to the workspace's rust-version
+        if: matrix.rust != 'stable'
+        run: |
+          rustup toolchain install stable --profile minimal
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo +stable update
       - name: Pin transitive deps for MSRV
         if: matrix.rust != 'stable'
         run: |
@@ -55,14 +67,14 @@ jobs:
             echo "  quote         -> 1.0.40"
             echo "  unicode-ident -> 1.0.13"
             echo "  zeroize       -> 1.8.1"
-            cargo update -p proc-macro2 --precise 1.0.106
-            cargo update -p quote --precise 1.0.40
-            cargo update -p unicode-ident --precise 1.0.13
-            cargo update -p zeroize --precise 1.8.1
+            cargo +stable update -p proc-macro2 --precise 1.0.106
+            cargo +stable update -p quote --precise 1.0.40
+            cargo +stable update -p unicode-ident --precise 1.0.13
+            cargo +stable update -p zeroize --precise 1.8.1
           elif [ "${{ matrix.rust }}" = "1.85" ]; then
             echo "Pinning packages for Rust 1.85:"
             echo "  diesel        -> 2.2.12"
-            cargo update -p diesel@2 --precise 2.2.12
+            cargo +stable update -p diesel@2 --precise 2.2.12
           fi
       - run: cargo check --all-features --tests
         if: matrix.rust != '1.68'
