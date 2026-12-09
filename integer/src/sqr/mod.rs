@@ -38,6 +38,11 @@ const THRESHOLD_SIMPLE_SQR_DEFAULT: usize = 128;
 const THRESHOLD_SIMPLE_SQR_DEFAULT: usize = 30;
 const_assert!(THRESHOLD_SIMPLE_SQR_DEFAULT + 1 >= karatsuba::MIN_LEN);
 
+/// If operand length <= this (and above the Karatsuba threshold), the Toom-3
+/// square; above it, the Toom-4 square (mul::toom_4::square).
+const THRESHOLD_TOOM_3_SQR_DEFAULT: usize = 300;
+const_assert!(THRESHOLD_TOOM_3_SQR_DEFAULT + 1 >= crate::mul::toom_4::MIN_LEN);
+
 /// If operand length <= this, Karatsuba squaring will be used.
 const THRESHOLD_KARATSUBA_SQR_DEFAULT: usize = 96;
 const_assert!(THRESHOLD_KARATSUBA_SQR_DEFAULT + 1 >= toom_3::MIN_LEN);
@@ -99,8 +104,10 @@ pub fn memory_requirement_exact(len: usize) -> Layout {
         memory::zero_layout()
     } else if len <= threshold::karatsuba() {
         karatsuba::memory_requirement_up_to(len)
-    } else if len <= threshold::ntt() {
+    } else if len <= THRESHOLD_TOOM_3_SQR_DEFAULT.min(threshold::ntt()) {
         toom_3::memory_requirement_up_to(len)
+    } else if len <= threshold::ntt() {
+        crate::mul::toom_4::sqr_memory_requirement_up_to(len)
     } else {
         #[cfg(not(any(force_bits = "16", target_pointer_width = "16")))]
         {
@@ -139,8 +146,10 @@ pub fn sqr(b: &mut [Word], a: &[Word], memory: &mut Memory) {
         simple::square(b, a);
     } else if a.len() <= threshold::karatsuba() {
         karatsuba::square(b, a, memory);
-    } else if a.len() <= threshold::ntt() {
+    } else if a.len() <= THRESHOLD_TOOM_3_SQR_DEFAULT.min(threshold::ntt()) {
         toom_3::square(b, a, memory);
+    } else if a.len() <= threshold::ntt() {
+        crate::mul::toom_4::square(b, a, memory);
     } else {
         #[cfg(not(any(force_bits = "16", target_pointer_width = "16")))]
         {
