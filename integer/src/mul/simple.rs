@@ -705,4 +705,57 @@ mod tests {
             }
         }
     }
+
+    /// Products and squares at the 64-bit simple thresholds' edges (47-50 and
+    /// 127-130 words; 128 is the square's), against an independent u128
+    /// schoolbook, for random, all-ones and sparse words, through the public
+    /// operators (whatever path the dispatch takes).
+    #[test]
+    #[cfg(feature = "std")]
+    #[cfg(not(any(
+        target_pointer_width = "32",
+        force_bits = "32",
+        target_pointer_width = "16",
+        force_bits = "16"
+    )))]
+    fn threshold_edges_match_a_schoolbook() {
+        use crate::UBig;
+        fn school(a: &[Word], b: &[Word]) -> Vec<Word> {
+            let mut c = vec![0 as Word; a.len() + b.len()];
+            for (i, &x) in a.iter().enumerate() {
+                let mut carry: u128 = 0;
+                for (j, &y) in b.iter().enumerate() {
+                    let t = c[i + j] as u128 + x as u128 * y as u128 + carry;
+                    c[i + j] = t as Word;
+                    carry = t >> 64;
+                }
+                c[i + b.len()] = carry as Word;
+            }
+            c
+        }
+        let mut rng = StdRng::seed_from_u64(0xed9e);
+        for n in [19usize, 20, 21, 47, 48, 49, 50, 127, 128, 129, 130] {
+            for kind in 0..3 {
+                let gen = |rng: &mut StdRng, n: usize| -> Vec<Word> {
+                    (0..n)
+                        .map(|i| match kind {
+                            0 => Word::MAX,
+                            1 => (i % 7 == 0) as Word,
+                            _ => rng.gen(),
+                        })
+                        .collect()
+                };
+                let (mut a, mut b) = (gen(&mut rng, n), gen(&mut rng, n));
+                *a.last_mut().unwrap() |= 1;
+                *b.last_mut().unwrap() |= 1;
+                let (x, y) = (UBig::from_words(&a), UBig::from_words(&b));
+                assert_eq!(&x * &y, UBig::from_words(&school(&a, &b)), "{n} words, kind {kind}");
+                assert_eq!(
+                    x.sqr(),
+                    UBig::from_words(&school(&a, &a)),
+                    "{n} words squared, kind {kind}"
+                );
+            }
+        }
+    }
 }
