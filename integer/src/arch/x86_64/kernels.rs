@@ -11,7 +11,7 @@ use core::arch::asm;
 /// Tests: how many times each assembly kernel ran on this thread, so a test can
 /// check that the dispatch takes them (a dispatch that stopped calling one
 /// would still give right results through the portable loops).
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 pub(crate) mod calls {
     use core::cell::Cell;
     std::thread_local! {
@@ -86,7 +86,7 @@ unsafe fn add_mul_word_same_len_in_place_mulx_adx(
     mult: Word,
     rhs: &[Word],
 ) -> Word {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "std"))]
     calls::bump(&calls::ADD_ROW);
     assert!(words.len() == rhs.len());
     let n = words.len();
@@ -174,7 +174,7 @@ unsafe fn sub_mul_word_same_len_in_place_mulx_adx(
     mult: Word,
     rhs: &[Word],
 ) -> Word {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "std"))]
     calls::bump(&calls::SUB_ROW);
     assert!(words.len() == rhs.len());
     let n = words.len();
@@ -274,7 +274,7 @@ pub(crate) fn add_mul_rows(c: &mut [Word], a: &[Word], b: &[Word]) -> Option<boo
 /// The CPU must have BMI2 and ADX, and `c.len() == a.len() + b.len()`.
 #[target_feature(enable = "bmi2,adx")]
 unsafe fn add_mul_rows_mulx_adx(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "std"))]
     calls::bump(&calls::ADD_ROWS);
     let n = a.len();
     let mut overflow = false;
@@ -307,7 +307,7 @@ pub(crate) fn sub_mul_rows(c: &mut [Word], a: &[Word], b: &[Word]) -> Option<boo
 /// The CPU must have BMI2 and ADX, and `c.len() == a.len() + b.len()`.
 #[target_feature(enable = "bmi2,adx")]
 unsafe fn sub_mul_rows_mulx_adx(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "std"))]
     calls::bump(&calls::SUB_ROWS);
     let n = a.len();
     let mut borrow_out = false;
@@ -363,7 +363,7 @@ unsafe fn add_mul_dword_same_len_in_place_mulx_adx(
     mult1: Word,
     carry_in: Word,
 ) -> (Word, Word) {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "std"))]
     calls::bump(&calls::ADD_DWORD);
     assert!(words.len() == rhs.len());
     let n = words.len();
