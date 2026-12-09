@@ -43,11 +43,13 @@ fn value_len(n4: usize) -> usize {
 /// Temporary memory required for multiplication, `n` bounding the length of
 /// the smaller factor in words.
 pub fn memory_requirement_up_to(n: usize) -> Layout {
-    // This level: seven values and a scratch value of value_len(n4) words,
-    // and six evaluation buffers of n4 + 1 words; then the recursive products
-    // of n4 + 1 words.
+    // This level: the seven values of value_len(n4) words, live throughout;
+    // inside the evaluation block, four evaluation buffers and two copies of
+    // n4 + 1 words, with the recursive products below them; after the block,
+    // the scratch value t (value_len(n4) < 6 (n4 + 1) words) in the block's
+    // released space.
     let n4 = (n + 3) / 4;
-    let here = 8 * value_len(n4) + 6 * (n4 + 1);
+    let here = 7 * value_len(n4) + 6 * (n4 + 1);
     memory::add_layout(
         memory::array_layout::<Word>(here),
         mul::memory_requirement_up_to(2 * (n4 + 1), n4 + 1),
@@ -184,7 +186,7 @@ fn product(w: &mut [Word], x: &[Word], y: &[Word], square: bool, memory: &mut Me
 /// Temporary memory required for a Toom-4 square of `n` words.
 pub fn sqr_memory_requirement_up_to(n: usize) -> Layout {
     let n4 = (n + 3) / 4;
-    let here = 8 * value_len(n4) + 6 * (n4 + 1);
+    let here = 7 * value_len(n4) + 6 * (n4 + 1); // (as memory_requirement_up_to's)
     memory::add_layout(
         memory::array_layout::<Word>(here),
         crate::sqr::memory_requirement_exact(n4 + 1),
@@ -212,6 +214,15 @@ pub fn add_signed_mul_same_len(
     toom_4(c, sign, a, b, false, memory)
 }
 
+/// Tests: how many times the Toom-4 body ran on this thread (products and
+/// squares), so a test can check the dispatch's thresholds take it.
+#[cfg(all(test, feature = "std"))]
+pub(crate) mod calls {
+    std::thread_local! {
+        pub(crate) static TOOM_4: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+    }
+}
+
 fn toom_4(
     c: &mut [Word],
     sign: Sign,
@@ -220,6 +231,8 @@ fn toom_4(
     square: bool,
     memory: &mut Memory,
 ) -> SignedWord {
+    #[cfg(all(test, feature = "std"))]
+    calls::TOOM_4.with(|x| x.set(x.get() + 1));
     let n = a.len();
     debug_assert!(b.len() == n && c.len() == 2 * n);
     debug_assert!(n >= MIN_LEN);
@@ -465,6 +478,59 @@ mod tests {
                     square(&mut got, &a, &mut alloc.memory());
                 }
                 assert!(got == want, "n = {n}, kind {kind}");
+            }
+        }
+    }
+
+    /// Through the dispatch, with the dispatch's own memory: products and
+    /// squares at 300 words (Toom-3) and 301 (Toom-4, its counter advancing),
+    /// and 302 and 600, against an independent u128 schoolbook, for random,
+    /// all-ones and sparse words.
+    #[test]
+    #[cfg(feature = "std")]
+    fn the_dispatch_takes_toom_4_from_301_words() {
+        fn school(a: &[Word], b: &[Word]) -> alloc::vec::Vec<Word> {
+            let mut c = alloc::vec![0 as Word; a.len() + b.len()];
+            for (i, &x) in a.iter().enumerate() {
+                let mut carry: crate::arch::word::DoubleWord = 0;
+                for (j, &y) in b.iter().enumerate() {
+                    let t = c[i + j] as crate::arch::word::DoubleWord
+                        + x as crate::arch::word::DoubleWord * y as crate::arch::word::DoubleWord
+                        + carry;
+                    c[i + j] = t as Word;
+                    carry = t >> Word::BITS;
+                }
+                c[i + b.len()] = carry as Word;
+            }
+            c
+        }
+        let toom4 = || calls::TOOM_4.with(|x| x.get());
+        let mut s = 0x7004_0301u64;
+        for n in [300usize, 301, 302, 600] {
+            for kind in 0..3 {
+                let a = words(n, &mut s, kind);
+                let b = words(n, &mut s, kind);
+                // the product, with mul's own requirement
+                let mut c = alloc::vec![0 as Word; 2 * n];
+                let before = toom4();
+                {
+                    let mut alloc =
+                        MemoryAllocation::new(crate::mul::memory_requirement_exact(2 * n, n));
+                    crate::mul::multiply(&mut c, &a, &b, &mut alloc.memory());
+                }
+                let ran = toom4() > before;
+                assert!(c == school(&a, &b), "the product at {n} words, kind {kind}");
+                assert_eq!(ran, n > 300, "Toom-4 for the product at {n} words");
+                // the square, with sqr's own requirement
+                let mut q = alloc::vec![0 as Word; 2 * n];
+                let before = toom4();
+                {
+                    let mut alloc = MemoryAllocation::new(crate::sqr::memory_requirement_exact(n));
+                    crate::sqr::sqr(&mut q, &a, &mut alloc.memory());
+                }
+                let ran = toom4() > before;
+                assert!(q == school(&a, &a), "the square at {n} words, kind {kind}");
+                assert_eq!(ran, n > 300, "Toom-4 for the square at {n} words");
             }
         }
     }
