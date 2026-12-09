@@ -14,7 +14,7 @@ use core::arch::asm;
 /// detection, which caches it; without `std` the kernels are used only when the
 /// crate itself is compiled with both features enabled.
 #[inline]
-fn has_mulx_adx() -> bool {
+pub(crate) fn has_mulx_adx() -> bool {
     #[cfg(all(target_feature = "bmi2", target_feature = "adx"))]
     {
         true
@@ -118,6 +118,179 @@ unsafe fn add_mul_word_same_len_in_place_mulx_adx(
         options(nostack),
     );
     carry
+}
+
+/// `words -= mult * rhs` over equal lengths, returning the borrow word (the amount
+/// to subtract from the word above), when this CPU has MULX and ADX; `None`
+/// otherwise.
+#[inline]
+pub(crate) fn sub_mul_word_same_len_in_place(
+    words: &mut [Word],
+    mult: Word,
+    rhs: &[Word],
+) -> Option<Word> {
+    if !has_mulx_adx() {
+        return None;
+    }
+    // SAFETY: the CPU has MULX and ADX (checked above); the lengths are equal.
+    Some(unsafe { sub_mul_word_same_len_in_place_mulx_adx(words, mult, rhs) })
+}
+
+/// `words -= mult * rhs` as the complement of an addition: `!(!words + mult * rhs)`
+/// is `words - mult * rhs` modulo B^n, and the addition's carry out is the
+/// subtraction's borrow.  So the loop is `add_mul_word_same_len_in_place_mulx_adx`'s,
+/// with each destination word complemented before its ADCX and the sum complemented
+/// before its store (NOT leaves the flags alone).  The leading `n mod 4` words go
+/// one at a time in the same complement form.
+///
+/// # Safety
+/// The CPU must have BMI2 and ADX, and `words.len() == rhs.len()`.
+#[target_feature(enable = "bmi2,adx")]
+unsafe fn sub_mul_word_same_len_in_place_mulx_adx(
+    words: &mut [Word],
+    mult: Word,
+    rhs: &[Word],
+) -> Word {
+    assert!(words.len() == rhs.len());
+    let n = words.len();
+    let r = n % 4;
+    let mut carry: Word = 0;
+    for (a, &b) in words[..r].iter_mut().zip(&rhs[..r]) {
+        let t = (mult as u128) * (b as u128) + (!*a as u128) + (carry as u128);
+        *a = !(t as Word);
+        carry = (t >> 64) as Word;
+    }
+    let m = n - r;
+    if m == 0 {
+        return carry;
+    }
+    // SAFETY: (pointer arithmetic) one past the end of each slice.
+    let w_end = unsafe { words.as_mut_ptr().add(n) };
+    let b_end = unsafe { rhs.as_ptr().add(n) };
+    // SAFETY: the CPU has MULX and ADX (the caller's contract).  The loop reads
+    // rhs[r..n] and reads then writes words[r..n] only, through [end + 8*rcx + d] with
+    // rcx running from -m up to 0 in steps of 4 (m a multiple of 4); nothing else in
+    // memory, and no stack.  Registers: `b`, `w` (inputs, not written), `hi`, `lo`,
+    // `t` (scratch outputs), `hip` (the carry in and out), rcx (the index, consumed)
+    // and rdx (MULX's implicit multiplier, read only).  LEA, JRCXZ, MOV and NOT leave
+    // CF and OF alone, so both chains survive across iterations.
+    unsafe {
+        asm!(
+            // (clears CF and OF; the carry so far rides in `hip`)
+            "xor {lo:e}, {lo:e}",
+            "2:",
+            "mulx {hi}, {lo}, qword ptr [{b} + 8*rcx]",
+            "adox {lo}, {hip}",
+            "mov {t}, qword ptr [{w} + 8*rcx]",
+            "not {t}",
+            "adcx {lo}, {t}",
+            "not {lo}",
+            "mov qword ptr [{w} + 8*rcx], {lo}",
+            "mulx {hip}, {lo}, qword ptr [{b} + 8*rcx + 8]",
+            "adox {lo}, {hi}",
+            "mov {t}, qword ptr [{w} + 8*rcx + 8]",
+            "not {t}",
+            "adcx {lo}, {t}",
+            "not {lo}",
+            "mov qword ptr [{w} + 8*rcx + 8], {lo}",
+            "mulx {hi}, {lo}, qword ptr [{b} + 8*rcx + 16]",
+            "adox {lo}, {hip}",
+            "mov {t}, qword ptr [{w} + 8*rcx + 16]",
+            "not {t}",
+            "adcx {lo}, {t}",
+            "not {lo}",
+            "mov qword ptr [{w} + 8*rcx + 16], {lo}",
+            "mulx {hip}, {lo}, qword ptr [{b} + 8*rcx + 24]",
+            "adox {lo}, {hi}",
+            "mov {t}, qword ptr [{w} + 8*rcx + 24]",
+            "not {t}",
+            "adcx {lo}, {t}",
+            "not {lo}",
+            "mov qword ptr [{w} + 8*rcx + 24], {lo}",
+            "lea rcx, [rcx + 4]",
+            "jrcxz 3f",
+            "jmp 2b",
+            "3:",
+            // (both pending carries into the high word; the result fits in one word)
+            "mov {lo:e}, 0",
+            "adox {hip}, {lo}",
+            "adcx {hip}, {lo}",
+            b = in(reg) b_end,
+            w = in(reg) w_end,
+            hi = out(reg) _,
+            lo = out(reg) _,
+            t = out(reg) _,
+            hip = inout(reg) carry,
+            inout("rcx") -(m as isize) => _,
+            in("rdx") mult,
+            options(nostack),
+        );
+    }
+    carry
+}
+
+/// The schoolbook product's rows, `c += a * b` (`c.len() == a.len() + b.len()`):
+/// one multiplier word per row by the one-row kernel, all rows in one call, so the
+/// row kernel inlines (the same target features) and the feature check is made
+/// once per product, not per row.  Returns whether the sum overflowed `c`; `None`
+/// when this CPU lacks MULX or ADX.
+#[inline]
+pub(crate) fn add_mul_rows(c: &mut [Word], a: &[Word], b: &[Word]) -> Option<bool> {
+    if !has_mulx_adx() {
+        return None;
+    }
+    assert!(c.len() == a.len() + b.len());
+    // SAFETY: the CPU has MULX and ADX (checked above); the lengths are as required.
+    Some(unsafe { add_mul_rows_mulx_adx(c, a, b) })
+}
+
+/// # Safety
+/// The CPU must have BMI2 and ADX, and `c.len() == a.len() + b.len()`.
+#[target_feature(enable = "bmi2,adx")]
+unsafe fn add_mul_rows_mulx_adx(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
+    let n = a.len();
+    let mut overflow = false;
+    for (i, &m) in b.iter().enumerate() {
+        // SAFETY: the caller's contract (the features); the row is n words, as a is.
+        let carry = unsafe { add_mul_word_same_len_in_place_mulx_adx(&mut c[i..i + n], m, a) };
+        // (the carry into the word above, and on only when that word overflows)
+        let (s, o) = c[i + n].overflowing_add(carry);
+        c[i + n] = s;
+        if o {
+            overflow |= crate::add::add_one_in_place(&mut c[i + n + 1..]);
+        }
+    }
+    overflow
+}
+
+/// The rows of `c -= a * b`, as [`add_mul_rows`]: returns whether the difference
+/// borrowed past the top of `c`; `None` when this CPU lacks MULX or ADX.
+#[inline]
+pub(crate) fn sub_mul_rows(c: &mut [Word], a: &[Word], b: &[Word]) -> Option<bool> {
+    if !has_mulx_adx() {
+        return None;
+    }
+    assert!(c.len() == a.len() + b.len());
+    // SAFETY: as in add_mul_rows.
+    Some(unsafe { sub_mul_rows_mulx_adx(c, a, b) })
+}
+
+/// # Safety
+/// The CPU must have BMI2 and ADX, and `c.len() == a.len() + b.len()`.
+#[target_feature(enable = "bmi2,adx")]
+unsafe fn sub_mul_rows_mulx_adx(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
+    let n = a.len();
+    let mut borrow_out = false;
+    for (i, &m) in b.iter().enumerate() {
+        // SAFETY: as in add_mul_rows_mulx_adx.
+        let borrow = unsafe { sub_mul_word_same_len_in_place_mulx_adx(&mut c[i..i + n], m, a) };
+        let (s, u) = c[i + n].overflowing_sub(borrow);
+        c[i + n] = s;
+        if u {
+            borrow_out |= crate::add::sub_one_in_place(&mut c[i + n + 1..]);
+        }
+    }
+    borrow_out
 }
 
 static ZERO: Word = 0;
@@ -274,6 +447,57 @@ mod tests {
             hi = (u >> 64) as Word;
         }
         (lo, hi)
+    }
+
+    fn portable_sub(words: &mut [Word], mult: Word, rhs: &[Word]) -> Word {
+        let mut borrow: u128 = 0;
+        for (a, &b) in words.iter_mut().zip(rhs) {
+            let p = (mult as u128) * (b as u128) + borrow;
+            let (d, under) = a.overflowing_sub(p as Word);
+            *a = d;
+            borrow = (p >> 64) + under as u128;
+        }
+        borrow as Word
+    }
+
+    /// The subtracting row equals the portable one: every length to 70 (every
+    /// remainder mod 4 and several loop counts), all-ones, sparse and pseudo-random
+    /// words, multipliers 0, 1, B - 1, 2^63 and random; and the portable
+    /// `sub_mul_word_same_len_in_place` gives the same as well.
+    #[test]
+    fn sub_mul_word_matches_the_portable_loop() {
+        if !has_mulx_adx() {
+            assert!(sub_mul_word_same_len_in_place(&mut [1], 1, &[1]).is_none());
+            return;
+        }
+        let mut s: u64 = 0x5ab0_0001;
+        let mut next = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s as Word
+        };
+        for n in 0..=70usize {
+            for kind in 0..4 {
+                let mut gen = |i: usize| match kind {
+                    0 => Word::MAX,
+                    1 => (i % 5 == 0) as Word,
+                    2 => 0,
+                    _ => next(),
+                };
+                let b: Vec<Word> = (0..n).map(&mut gen).collect();
+                let w: Vec<Word> = (0..n).map(|i| gen(i + 1)).collect();
+                for mult in [0, 1, Word::MAX, 1 << 63, 0x9e37_79b9_7f4a_7c15] {
+                    let (mut want, mut got) = (w.clone(), w.clone());
+                    let c0 = portable_sub(&mut want, mult, &b);
+                    let c1 = sub_mul_word_same_len_in_place(&mut got, mult, &b).expect("ran");
+                    assert!(c0 == c1 && want == got, "n = {n}, kind {kind}, mult = {mult:#x}");
+                    let mut lib = w.clone();
+                    let c2 = crate::mul::sub_mul_word_same_len_in_place(&mut lib, mult, &b);
+                    assert!(c2 == c0 && lib == want, "the dispatching row, n = {n}, mult = {mult:#x}");
+                }
+            }
+        }
     }
 
     #[test]

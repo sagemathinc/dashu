@@ -78,6 +78,13 @@ pub fn sub_mul_word_same_len_in_place(words: &mut [Word], mult: Word, rhs: &[Wor
     if mult == 0 {
         return 0;
     }
+    #[cfg(all(
+        target_arch = "x86_64",
+        not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+    ))]
+    if let Some(borrow) = crate::arch::kernels::sub_mul_word_same_len_in_place(words, mult, rhs) {
+        return borrow;
+    }
 
     // carry is in -Word::MAX..0
     // carry_plus_max = carry + Word::MAX
@@ -281,6 +288,18 @@ fn add_mul_chunk(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
         overflow
     }
 
+    // On x86-64 CPUs with MULX and ADX: one multiplier word per row, by the
+    // one-row kernel (arch::kernels), which measured faster here than the two-row
+    // kernel (ns per word product, one core of a 2.8 GHz Xeon: 0.68 against 0.89 at
+    // 24 words, 0.49 against 0.61 at 96 through Karatsuba).
+    #[cfg(all(
+        target_arch = "x86_64",
+        not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+    ))]
+    if let Some(o) = crate::arch::kernels::add_mul_rows(c, a, b) {
+        return o;
+    }
+
     #[cfg(not(any(target_pointer_width = "32", force_bits = "32")))]
     {
         let mut i = 0;
@@ -395,6 +414,15 @@ fn sub_mul_chunk(c: &mut [Word], a: &[Word], b: &[Word]) -> bool {
             borrow_out |= add::sub_word_in_place(&mut c[i + n..], borrow);
         }
         borrow_out
+    }
+
+    // (the rows as in add_mul_chunk, by the subtracting one-row kernel)
+    #[cfg(all(
+        target_arch = "x86_64",
+        not(any(force_bits = "16", force_bits = "32", force_bits = "64"))
+    ))]
+    if let Some(o) = crate::arch::kernels::sub_mul_rows(c, a, b) {
+        return o;
     }
 
     #[cfg(not(any(target_pointer_width = "32", force_bits = "32")))]
@@ -576,4 +604,36 @@ mod tests {
             }
         }
     }
+
+    /// The schoolbook product's time per word product, n x n, for the kernel
+    /// comparisons (not a check):
+    ///   cargo test --release -p dashu-int --lib mul::simple::tests::basecase_timing -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    #[cfg(feature = "std")]
+    fn basecase_timing() {
+        use crate::memory::MemoryAllocation;
+        use crate::Sign::Positive;
+        use std::time::Instant;
+        let mut rng = StdRng::seed_from_u64(0xbac5);
+        for n in [4usize, 8, 12, 16, 24, 32, 48, 64, 96] {
+            let a: Vec<Word> = (0..n).map(|_| rng.gen()).collect();
+            let b: Vec<Word> = (0..n).map(|_| rng.gen()).collect();
+            let mut alloc = MemoryAllocation::new(crate::mul::memory_requirement_up_to(2 * n, n));
+            let mut c = vec![0 as Word; 2 * n];
+            let reps = 4_000_000 / (n * n) + 10;
+            let mut best = f64::MAX;
+            for _ in 0..9 {
+                let t = Instant::now();
+                for _ in 0..reps {
+                    c.fill(0);
+                    let _ = crate::mul::add_signed_mul_same_len(&mut c, Positive, &a, &b, &mut alloc.memory());
+                    core::hint::black_box(&mut c);
+                }
+                best = best.min(t.elapsed().as_secs_f64() / reps as f64);
+            }
+            std::println!("{n:>4} words: {:>9.1} ns, {:.3} ns per word product", best * 1e9, best * 1e9 / (n * n) as f64);
+        }
+    }
+
 }
