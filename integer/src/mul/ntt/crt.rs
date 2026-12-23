@@ -96,9 +96,11 @@ mod triple_impl {
             let hi_word = hi.wrapping_add(c as u64);
             let (r0, c0) = self.0[0].overflowing_add(lo);
             self.0[0] = r0;
-            let (r1, c1) = self.0[1].overflowing_add(mid.wrapping_add(c0 as u64));
+            // (mid + c0 can overflow when mid == u64::MAX: carry it into the top word)
+            let (mid_c, cm) = mid.overflowing_add(c0 as u64);
+            let (r1, c1) = self.0[1].overflowing_add(mid_c);
             self.0[1] = r1;
-            self.0[2] = self.0[2].wrapping_add(hi_word.wrapping_add(c1 as u64));
+            self.0[2] = self.0[2].wrapping_add(hi_word.wrapping_add(c1 as u64 + cm as u64));
         }
 
         #[inline]
@@ -154,9 +156,11 @@ mod triple_impl {
             let hi = (m_hi >> 32) as u32;
             let (r0, c0) = self.0[0].overflowing_add(lo);
             self.0[0] = r0;
-            let (r1, c1) = self.0[1].overflowing_add(mid.wrapping_add(c0 as u32));
+            // (mid + c0 can overflow when mid == u32::MAX: carry it into the top word)
+            let (mid_c, cm) = mid.overflowing_add(c0 as u32);
+            let (r1, c1) = self.0[1].overflowing_add(mid_c);
             self.0[1] = r1;
-            self.0[2] = self.0[2].wrapping_add(hi.wrapping_add(c1 as u32));
+            self.0[2] = self.0[2].wrapping_add(hi.wrapping_add(c1 as u32 + cm as u32));
         }
 
         #[inline]

@@ -501,38 +501,34 @@ pub fn add_shifted_to_prod(prod: &mut [Word], words: &[Word], count: u32, k: usi
     let word_bits = Word::BITS;
     let start_idx = (shift_bits / word_bits) as usize;
     let bit_shift = shift_bits % word_bits;
+    let n = count as usize;
 
+    // Shift `words` left by `bit_shift` bits on the fly (one extra word for the
+    // bits shifted out of the top) and add it to `prod` with a single carry
+    // chain. Each carry is a 0/1 overflow out of the word just written and is
+    // added at the next word, so none is ever dropped or given the wrong weight.
+    let total = if bit_shift == 0 { n } else { n + 1 };
     let mut carry: Word = 0;
-
-    for (vi, &word) in words.iter().enumerate().take(count as usize) {
-        let limb = word.wrapping_add(carry);
-        let idx = start_idx + vi;
+    let mut prev: Word = 0;
+    for j in 0..total {
+        let word = if j < n { words[j] } else { 0 };
+        let shifted = if bit_shift == 0 {
+            word
+        } else {
+            (word << bit_shift) | (prev >> (word_bits - bit_shift))
+        };
+        prev = word;
+        let idx = start_idx + j;
         if idx >= prod.len() {
             return;
         }
-
-        if bit_shift == 0 {
-            let (r, c) = prod[idx].overflowing_add(limb);
-            prod[idx] = r;
-            carry = Word::from(c);
-        } else {
-            let val = (limb as u128) << bit_shift;
-            let lo = val as Word;
-            let hi = (val >> word_bits) as Word;
-
-            let (r, c1) = prod[idx].overflowing_add(lo);
-            prod[idx] = r;
-            carry = Word::from(c1).wrapping_add(hi);
-
-            if idx + 1 < prod.len() && carry != 0 {
-                let (r2, c2) = prod[idx + 1].overflowing_add(carry);
-                prod[idx + 1] = r2;
-                carry = Word::from(c2);
-            }
-        }
+        let (r1, c1) = prod[idx].overflowing_add(shifted);
+        let (r2, c2) = r1.overflowing_add(carry);
+        prod[idx] = r2;
+        carry = Word::from(c1 | c2);
     }
 
-    let mut idx = start_idx + count as usize;
+    let mut idx = start_idx + total;
     while carry != 0 && idx < prod.len() {
         let (r, c) = prod[idx].overflowing_add(carry);
         prod[idx] = r;
@@ -548,6 +544,20 @@ mod tests {
     use alloc::vec;
     #[cfg(not(feature = "std"))]
     use alloc::vec::Vec;
+
+    #[test]
+    fn test_add_shifted_to_prod_carries() {
+        // prod = MAX; adding [1, MAX] carries into a MAX word:
+        // MAX + 1 + MAX * 2^w = 2^(2w).
+        let mut prod = vec![Word::MAX, 0, 0];
+        add_shifted_to_prod(&mut prod, &[1, Word::MAX], 2, 0, Word::BITS);
+        assert_eq!(prod, vec![0, 0, 1]);
+        // shifted by 8 bits, with a carry out of prod[1] as well:
+        // (2^(2w) - 2^8) + (1 + MAX * 2^w) * 2^8 = 2^(2w) + 2^(2w+8) - 2^(w+8)
+        let mut prod = vec![Word::MAX << 8, Word::MAX, 0, 0];
+        add_shifted_to_prod(&mut prod, &[1, Word::MAX], 2, 1, 8);
+        assert_eq!(prod, vec![0, Word::MAX << 8, 0x100, 0]);
+    }
 
     #[test]
     fn test_select_params_small() {
