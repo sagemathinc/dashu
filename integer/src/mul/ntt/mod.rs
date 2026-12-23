@@ -511,8 +511,8 @@ pub fn add_shifted_to_prod(prod: &mut [Word], words: &[Word], count: u32, k: usi
     let total = if bit_shift == 0 { n } else { n + 1 };
     let mut carry: Word = 0;
     let mut prev: Word = 0;
-    for j in 0..total {
-        let word = if j < n { words[j] } else { 0 };
+    let padded = words[..n].iter().copied().chain(core::iter::once(0));
+    for (j, word) in padded.take(total).enumerate() {
         let shifted = if bit_shift == 0 {
             word
         } else {
