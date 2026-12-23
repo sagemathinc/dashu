@@ -497,10 +497,11 @@ fn process_prime<R: Reducer<crate::arch::ntt::Lane>>(
 /// Add a CRT value (as `Word`-sized limbs) to `prod`, shifted left by
 /// `k * b_pack` bits.
 pub fn add_shifted_to_prod(prod: &mut [Word], words: &[Word], count: u32, k: usize, b_pack: u32) {
-    let shift_bits = (k as u32).wrapping_mul(b_pack);
     let word_bits = Word::BITS;
-    let start_idx = (shift_bits / word_bits) as usize;
-    let bit_shift = shift_bits % word_bits;
+    // (64 bits: a product over 512 MB has coefficients past bit 2^32)
+    let shift_bits = k as u64 * b_pack as u64;
+    let start_idx = (shift_bits / word_bits as u64) as usize;
+    let bit_shift = (shift_bits % word_bits as u64) as u32;
     let n = count as usize;
 
     // Shift `words` left by `bit_shift` bits on the fly (one extra word for the
