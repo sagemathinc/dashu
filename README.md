@@ -11,6 +11,11 @@
 [![License](https://img.shields.io/crates/l/dashu)](#license)
 [![Book](https://img.shields.io/badge/book-user_guide-yellow.svg)](https://zyxin.xyz/dashu/)
 
+> **This is Sagebrush's fork.** The branch `sagebrush-0.6.2` is the one Sagebrush builds from.
+> Every revision Sagebrush pins is a commit of this branch: a fix is merged here first, and only
+> then is the pin moved. Never pin a commit that is only on a side branch, because the next pin
+> taken from this branch would silently lose it.
+
 A library set of arbitrary precision numbers (aka. big numbers) for mathematics and numerics, implemented in Rust. It's a Rust native alternative to GNU GMP + MPFR + MPC. It features:
 - Pure rust, full `no_std` support.
 - Focus on ergonomics & readability, and then efficiency.

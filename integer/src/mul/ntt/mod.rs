@@ -497,42 +497,39 @@ fn process_prime<R: Reducer<crate::arch::ntt::Lane>>(
 /// Add a CRT value (as `Word`-sized limbs) to `prod`, shifted left by
 /// `k * b_pack` bits.
 pub fn add_shifted_to_prod(prod: &mut [Word], words: &[Word], count: u32, k: usize, b_pack: u32) {
-    let shift_bits = (k as u32).wrapping_mul(b_pack);
     let word_bits = Word::BITS;
-    let start_idx = (shift_bits / word_bits) as usize;
-    let bit_shift = shift_bits % word_bits;
+    // (64 bits: a product over 512 MB has coefficients past bit 2^32)
+    let shift_bits = k as u64 * b_pack as u64;
+    let start_idx = (shift_bits / word_bits as u64) as usize;
+    let bit_shift = (shift_bits % word_bits as u64) as u32;
+    let n = count as usize;
 
+    // Shift `words` left by `bit_shift` bits on the fly (one extra word for the
+    // bits shifted out of the top) and add it to `prod` with a single carry
+    // chain. Each carry is a 0/1 overflow out of the word just written and is
+    // added at the next word, so none is ever dropped or given the wrong weight.
+    let total = if bit_shift == 0 { n } else { n + 1 };
     let mut carry: Word = 0;
-
-    for (vi, &word) in words.iter().enumerate().take(count as usize) {
-        let limb = word.wrapping_add(carry);
-        let idx = start_idx + vi;
+    let mut prev: Word = 0;
+    let padded = words[..n].iter().copied().chain(core::iter::once(0));
+    for (j, word) in padded.take(total).enumerate() {
+        let shifted = if bit_shift == 0 {
+            word
+        } else {
+            (word << bit_shift) | (prev >> (word_bits - bit_shift))
+        };
+        prev = word;
+        let idx = start_idx + j;
         if idx >= prod.len() {
             return;
         }
-
-        if bit_shift == 0 {
-            let (r, c) = prod[idx].overflowing_add(limb);
-            prod[idx] = r;
-            carry = Word::from(c);
-        } else {
-            let val = (limb as u128) << bit_shift;
-            let lo = val as Word;
-            let hi = (val >> word_bits) as Word;
-
-            let (r, c1) = prod[idx].overflowing_add(lo);
-            prod[idx] = r;
-            carry = Word::from(c1).wrapping_add(hi);
-
-            if idx + 1 < prod.len() && carry != 0 {
-                let (r2, c2) = prod[idx + 1].overflowing_add(carry);
-                prod[idx + 1] = r2;
-                carry = Word::from(c2);
-            }
-        }
+        let (r1, c1) = prod[idx].overflowing_add(shifted);
+        let (r2, c2) = r1.overflowing_add(carry);
+        prod[idx] = r2;
+        carry = Word::from(c1 | c2);
     }
 
-    let mut idx = start_idx + count as usize;
+    let mut idx = start_idx + total;
     while carry != 0 && idx < prod.len() {
         let (r, c) = prod[idx].overflowing_add(carry);
         prod[idx] = r;
@@ -548,6 +545,20 @@ mod tests {
     use alloc::vec;
     #[cfg(not(feature = "std"))]
     use alloc::vec::Vec;
+
+    #[test]
+    fn test_add_shifted_to_prod_carries() {
+        // prod = MAX; adding [1, MAX] carries into a MAX word:
+        // MAX + 1 + MAX * 2^w = 2^(2w).
+        let mut prod = vec![Word::MAX, 0, 0];
+        add_shifted_to_prod(&mut prod, &[1, Word::MAX], 2, 0, Word::BITS);
+        assert_eq!(prod, vec![0, 0, 1]);
+        // shifted by 8 bits, with a carry out of prod[1] as well:
+        // (2^(2w) - 2^8) + (1 + MAX * 2^w) * 2^8 = 2^(2w) + 2^(2w+8) - 2^(w+8)
+        let mut prod = vec![Word::MAX << 8, Word::MAX, 0, 0];
+        add_shifted_to_prod(&mut prod, &[1, Word::MAX], 2, 1, 8);
+        assert_eq!(prod, vec![0, Word::MAX << 8, 0x100, 0]);
+    }
 
     #[test]
     fn test_select_params_small() {
@@ -671,6 +682,83 @@ mod tests {
             let mut memory = alloc.memory();
             add_signed_mul_conv(&mut c, Positive, &a, &b, &mut memory);
             assert_eq!(&c[..], &expected[..], "all-ones mismatch len={len}");
+        }
+    }
+
+    /// Runs of ones and zeros: the CRT values have limbs of all ones, where adding a carry to
+    /// the limb first loses it.
+    #[test]
+    fn test_ntt_runs_of_ones() {
+        let mut state = 88172645463325252u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for round in 0..200 {
+            let mut operand = |len: usize| -> Vec<Word> {
+                let mut v = Vec::with_capacity(len);
+                while v.len() < len {
+                    let w = [0, Word::MAX, 1, Word::MAX - 1, Word::MAX][(next() % 5) as usize];
+                    let run = 1 + (next() % 20) as usize;
+                    v.resize((v.len() + run).min(len), w);
+                }
+                v[len - 1] = Word::MAX;
+                v
+            };
+            let (a, b) = (operand(40 + round % 60), operand(30 + round % 11));
+            let expected = schoolbook_mul(&a, &b);
+            let mut c = vec![0u64 as Word; a.len() + b.len()];
+            let layout = memory_requirement_up_to(c.len(), b.len());
+            let mut alloc = crate::memory::MemoryAllocation::new(layout);
+            let mut memory = alloc.memory();
+            let carry = add_signed_mul_conv(&mut c, Positive, &a, &b, &mut memory);
+            assert_eq!(carry, 0);
+            assert_eq!(&c[..], &expected[..], "round {round}");
+        }
+    }
+
+    /// The accumulation alone, bit by bit, at every shift.
+    #[test]
+    fn test_add_shifted_to_prod() {
+        const M: Word = Word::MAX;
+        let bits = Word::BITS as usize;
+        let bit = |v: &[Word], i: usize| i / bits < v.len() && (v[i / bits] >> (i % bits)) & 1 == 1;
+        for b_pack in [B_PACK_MIN, 2 * B_PACK_MIN, Word::BITS] {
+            for k in 0..6usize {
+                for words in [[M; 3], [1, M, M], [M, 0, M], [M, M, 0]] {
+                    for fill in [0, 1, M] {
+                        let mut prod = [fill; 16];
+                        prod[12..].fill(0);
+                        let before = prod;
+                        add_shifted_to_prod(&mut prod, &words, 3, k, b_pack);
+                        let shift = k * b_pack as usize;
+                        let mut carry = 0;
+                        for i in 0..16 * bits {
+                            let w = i >= shift && bit(&words, i - shift);
+                            let s = bit(&before, i) as u32 + w as u32 + carry;
+                            assert_eq!(bit(&prod, i) as u32, s & 1, "{b_pack} {k} bit {i}");
+                            carry = s >> 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Coefficients at and past bit 2^32 of the product, with no product that long: the position
+    /// they are added at is past the end of a short `prod`, so nothing may be written.
+    #[test]
+    fn test_add_shifted_to_prod_past_2_pow_32_bits() {
+        for b_pack in [B_PACK_MIN, 2 * B_PACK_MIN, Word::BITS] {
+            // the first coefficient whose shift does not fit in 32 bits
+            let first = (1u64 << 32) / b_pack as u64;
+            for k in [first, first + 1, first + 3] {
+                let mut prod = [0 as Word; 8];
+                add_shifted_to_prod(&mut prod, &[Word::MAX; 3], 3, k as usize, b_pack);
+                assert_eq!(prod, [0; 8], "b_pack={b_pack} k={k}");
+            }
         }
     }
 
